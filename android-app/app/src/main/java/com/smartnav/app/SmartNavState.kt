@@ -1,0 +1,93 @@
+package com.smartnav.app
+
+import android.graphics.Bitmap
+import java.util.concurrent.CopyOnWriteArraySet
+
+enum class ConnectionStatus {
+    DISCONNECTED,
+    SCANNING,
+    CONNECTING,
+    CONNECTED
+}
+
+data class NavData(
+    val active: Boolean = false,
+    val turnDistance: String = "",
+    val street: String = "",
+    val eta: String = "",
+    val tripInfo: String = "",
+    val iconBytes: ByteArray? = null,
+    val iconCrc: Long = 0L,
+    val previewBitmap: Bitmap? = null,
+    val isSimulated: Boolean = false
+)
+
+data class TelemetryData(
+    val speedKmh: Int = 0,
+    val gpsFix: Boolean = false,
+    val battery: Int = -1
+)
+
+object SmartNavState {
+    @Volatile
+    var connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED
+        private set
+
+    @Volatile
+    var connectedDeviceName: String = ""
+        private set
+
+    @Volatile
+    var statusMessage: String = "Tekan tombol di bawah untuk mencari SmartNav"
+        private set
+
+    @Volatile
+    var isServiceRunning: Boolean = false
+        private set
+
+    @Volatile
+    var navData: NavData = NavData()
+        private set
+
+    @Volatile
+    var telemetry: TelemetryData = TelemetryData()
+        private set
+
+    private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+    fun addListener(listener: () -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun removeListener(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    private fun notifyListeners() {
+        for (l in listeners) {
+            l()
+        }
+    }
+
+    fun updateConnection(status: ConnectionStatus, message: String, deviceName: String = "") {
+        connectionStatus = status
+        statusMessage = message
+        connectedDeviceName = deviceName
+        notifyListeners()
+    }
+
+    fun updateServiceRunning(running: Boolean) {
+        isServiceRunning = running
+        notifyListeners()
+    }
+
+    fun updateTelemetry(speedKmh: Int, gpsFix: Boolean, battery: Int) {
+        telemetry = TelemetryData(speedKmh = speedKmh, gpsFix = gpsFix, battery = battery)
+        notifyListeners()
+    }
+
+    fun updateNavigation(data: NavData) {
+        navData = data
+        notifyListeners()
+    }
+}

@@ -1,0 +1,276 @@
+package com.smartnav.app
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.ImageView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var tvBleStatus: TextView
+    private lateinit var tvBleDetail: TextView
+    private lateinit var btnToggleConnect: MaterialButton
+
+    private lateinit var tvSpeedValue: TextView
+    private lateinit var tvGpsStatus: TextView
+    private lateinit var tvBatteryStatus: TextView
+
+    private lateinit var ivNavIcon: ImageView
+    private lateinit var tvNavDistance: TextView
+    private lateinit var tvNavStreet: TextView
+    private lateinit var tvNavMeta: TextView
+
+    private lateinit var tvNotifAccess: TextView
+    private lateinit var btnNotifSettings: MaterialButton
+    private lateinit var btnTestNav: MaterialButton
+
+    private val stateListener: () -> Unit = {
+        runOnUiThread { renderUi() }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allEssentialGranted = getRequiredPermissions().all { perm ->
+            results[perm] == true ||
+                ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+        }
+        if (allEssentialGranted) {
+            startSmartNavService()
+        } else {
+            Toast.makeText(
+                this,
+                "Izin Bluetooth & Lokasi diperlukan agar SmartNav & Speedometer bekerja.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        tvBleStatus = findViewById(R.id.tvBleStatus)
+        tvBleDetail = findViewById(R.id.tvBleDetail)
+        btnToggleConnect = findViewById(R.id.btnToggleConnect)
+
+        tvSpeedValue = findViewById(R.id.tvSpeedValue)
+        tvGpsStatus = findViewById(R.id.tvGpsStatus)
+        tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
+
+        ivNavIcon = findViewById(R.id.ivNavIcon)
+        tvNavDistance = findViewById(R.id.tvNavDistance)
+        tvNavStreet = findViewById(R.id.tvNavStreet)
+        tvNavMeta = findViewById(R.id.tvNavMeta)
+
+        tvNotifAccess = findViewById(R.id.tvNotifAccess)
+        btnNotifSettings = findViewById(R.id.btnNotifSettings)
+        btnTestNav = findViewById(R.id.btnTestNav)
+
+        btnToggleConnect.setOnClickListener {
+            if (SmartNavState.isServiceRunning) {
+                stopSmartNavService()
+            } else {
+                requestPermissionsAndStart()
+            }
+        }
+
+        btnNotifSettings.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
+        btnTestNav.setOnClickListener {
+            toggleTestNavigation()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SmartNavState.addListener(stateListener)
+        renderUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        renderUi()
+    }
+
+    override fun onStop() {
+        SmartNavState.removeListener(stateListener)
+        super.onStop()
+    }
+
+    private fun getRequiredPermissions(): List<String> {
+        val perms = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_SCAN)
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return perms
+    }
+
+    private fun requestPermissionsAndStart() {
+        val missing = getRequiredPermissions().filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            startSmartNavService()
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun startSmartNavService() {
+        val intent = Intent(this, SmartNavService::class.java).apply {
+            action = SmartNavService.ACTION_START
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun stopSmartNavService() {
+        val intent = Intent(this, SmartNavService::class.java).apply {
+            action = SmartNavService.ACTION_STOP
+        }
+        startService(intent)
+    }
+
+    private fun toggleTestNavigation() {
+        val current = SmartNavState.navData
+        if (current.active && current.isSimulated) {
+            SmartNavState.updateNavigation(NavData(active = false))
+        } else {
+            val sampleBmp = BleProtocol.createSampleTurnRightBitmap()
+            val encoded = BleProtocol.encodeIconTo1Bit(sampleBmp)
+            SmartNavState.updateNavigation(
+                NavData(
+                    active = true,
+                    turnDistance = "250 m",
+                    street = "Belok kanan ke Jl. Sudirman",
+                    eta = "11:25",
+                    tripInfo = "12 mnt 4.2 km",
+                    iconBytes = encoded,
+                    iconCrc = BleProtocol.crc32(encoded),
+                    previewBitmap = sampleBmp,
+                    isSimulated = true
+                )
+            )
+        }
+
+        if (SmartNavState.isServiceRunning) {
+            val intent = Intent(this, SmartNavService::class.java).apply {
+                action = SmartNavService.ACTION_PUSH_NAV
+            }
+            startService(intent)
+        } else {
+            Toast.makeText(this, "Hubungkan dulu ke SmartNav untuk mengirim tes ke ESP32", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun isNotificationAccessEnabled(): Boolean {
+        val enabledPackages = NotificationManagerCompat.getEnabledListenerPackages(this)
+        return enabledPackages.contains(packageName)
+    }
+
+    private fun renderUi() {
+        // 1. Status Koneksi BLE
+        when (SmartNavState.connectionStatus) {
+            ConnectionStatus.CONNECTED -> {
+                tvBleStatus.text = "Terhubung (${SmartNavState.connectedDeviceName})"
+                tvBleStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_green_bright))
+            }
+            ConnectionStatus.CONNECTING -> {
+                tvBleStatus.text = "Menghubungkan..."
+                tvBleStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_yellow))
+            }
+            ConnectionStatus.SCANNING -> {
+                tvBleStatus.text = "Mencari SmartNav..."
+                tvBleStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_cyan))
+            }
+            ConnectionStatus.DISCONNECTED -> {
+                tvBleStatus.text = "Belum terhubung"
+                tvBleStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_red))
+            }
+        }
+        tvBleDetail.text = SmartNavState.statusMessage
+
+        if (SmartNavState.isServiceRunning) {
+            btnToggleConnect.text = "Putuskan Koneksi"
+            btnToggleConnect.backgroundTintList =
+                ContextCompat.getColorStateList(this, R.color.accent_red)
+        } else {
+            btnToggleConnect.text = "Hubungkan ke SmartNav"
+            btnToggleConnect.backgroundTintList =
+                ContextCompat.getColorStateList(this, R.color.accent_green)
+        }
+
+        // 2. Speedometer & Baterai
+        val tel = SmartNavState.telemetry
+        tvSpeedValue.text = tel.speedKmh.toString()
+        tvGpsStatus.text = if (tel.gpsFix) "GPS: Terkunci" else "GPS: Mencari..."
+        tvGpsStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (tel.gpsFix) R.color.accent_green_bright else R.color.text_secondary
+            )
+        )
+        tvBatteryStatus.text = if (tel.battery >= 0) "Baterai: ${tel.battery}%" else "Baterai: --%"
+
+        // 3. Preview Navigasi
+        val nav = SmartNavState.navData
+        if (nav.active) {
+            tvNavDistance.text = nav.turnDistance.ifEmpty { "Navigasi Aktif" }
+            tvNavStreet.text = nav.street.ifEmpty { "Ikuti rute" }
+            val metaParts = listOfNotNull(
+                nav.tripInfo.takeIf { it.isNotEmpty() },
+                nav.eta.takeIf { it.isNotEmpty() }?.let { "ETA $it" }
+            )
+            tvNavMeta.text = metaParts.joinToString(" • ")
+            if (nav.previewBitmap != null) {
+                ivNavIcon.setImageBitmap(nav.previewBitmap)
+            } else {
+                ivNavIcon.setImageDrawable(null)
+            }
+        } else {
+            tvNavDistance.text = "Menunggu Google Maps..."
+            tvNavStreet.text = "Mulai navigasi di Google Maps"
+            tvNavMeta.text = ""
+            ivNavIcon.setImageDrawable(null)
+        }
+
+        // 4. Status Izin Notifikasi & Tombol Tes
+        val notifOk = isNotificationAccessEnabled()
+        tvNotifAccess.text = if (notifOk) {
+            "Akses Notifikasi: Aktif ✓"
+        } else {
+            "Akses Notifikasi: Belum aktif (wajib untuk Google Maps)"
+        }
+        tvNotifAccess.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (notifOk) R.color.accent_green_bright else R.color.accent_yellow
+            )
+        )
+
+        btnTestNav.text = if (nav.active && nav.isSimulated) {
+            "Hentikan Tes Navigasi"
+        } else {
+            "Tes Kirim Navigasi ke ESP32"
+        }
+    }
+}
