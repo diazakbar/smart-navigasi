@@ -16,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.switchmaterial.SwitchMaterial
 
 class MainActivity : AppCompatActivity() {
 
@@ -34,7 +35,14 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvNotifAccess: TextView
     private lateinit var btnNotifSettings: MaterialButton
+    private lateinit var switchPopupAlert: SwitchMaterial
     private lateinit var btnTestNav: MaterialButton
+    private lateinit var btnTestPopup: MaterialButton
+
+    private lateinit var btnModeSpeed: MaterialButton
+    private lateinit var btnModeMochi: MaterialButton
+    private lateinit var btnModeClock: MaterialButton
+    private lateinit var tvMediaNowPlaying: TextView
 
     private lateinit var tvBrightnessValue: TextView
     private lateinit var seekBrightness: SeekBar
@@ -85,19 +93,46 @@ class MainActivity : AppCompatActivity() {
 
         tvNotifAccess = findViewById(R.id.tvNotifAccess)
         btnNotifSettings = findViewById(R.id.btnNotifSettings)
+        switchPopupAlert = findViewById(R.id.switchPopupAlert)
         btnTestNav = findViewById(R.id.btnTestNav)
+        btnTestPopup = findViewById(R.id.btnTestPopup)
+
+        btnModeSpeed = findViewById(R.id.btnModeSpeed)
+        btnModeMochi = findViewById(R.id.btnModeMochi)
+        btnModeClock = findViewById(R.id.btnModeClock)
+        tvMediaNowPlaying = findViewById(R.id.tvMediaNowPlaying)
 
         tvBrightnessValue = findViewById(R.id.tvBrightnessValue)
         seekBrightness = findViewById(R.id.seekBrightness)
         btnPresetNight = findViewById(R.id.btnPresetNight)
         btnPresetDay = findViewById(R.id.btnPresetDay)
 
-        // Muat kecerahan tersimpan terakhir
+        // Muat preferensi tersimpan terakhir
         val prefs = getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
         val savedBrightness = prefs.getInt("brightness", 100).coerceIn(10, 100)
+        val savedMode = prefs.getInt("standby_mode", SmartNavState.MODE_SPEED).coerceIn(0, 2)
+        val savedPopup = prefs.getBoolean("popup_enabled", true)
+
         SmartNavState.updateBrightness(savedBrightness)
+        SmartNavState.updateStandbyMode(savedMode)
+        SmartNavState.updatePopupEnabled(savedPopup)
+
         seekBrightness.progress = savedBrightness - 10
         tvBrightnessValue.text = "$savedBrightness%"
+        switchPopupAlert.isChecked = savedPopup
+
+        btnModeSpeed.setOnClickListener { selectStandbyMode(SmartNavState.MODE_SPEED) }
+        btnModeMochi.setOnClickListener { selectStandbyMode(SmartNavState.MODE_MOCHI) }
+        btnModeClock.setOnClickListener { selectStandbyMode(SmartNavState.MODE_CLOCK) }
+
+        switchPopupAlert.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("popup_enabled", isChecked).apply()
+            SmartNavState.updatePopupEnabled(isChecked)
+        }
+
+        btnTestPopup.setOnClickListener {
+            sendTestWhatsAppPopup()
+        }
 
         seekBrightness.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -232,6 +267,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun selectStandbyMode(mode: Int) {
+        getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putInt("standby_mode", mode)
+            .apply()
+        SmartNavState.updateStandbyMode(mode)
+
+        if (SmartNavState.isServiceRunning) {
+            val intent = Intent(this, SmartNavService::class.java).apply {
+                action = SmartNavService.ACTION_SET_MODE
+            }
+            startService(intent)
+        }
+    }
+
+    private fun sendTestWhatsAppPopup() {
+        SmartNavState.postAlert("W", "Budi", "Hati-hati di jalan bro! Gas tipis2")
+        if (SmartNavState.isServiceRunning) {
+            val intent = Intent(this, SmartNavService::class.java).apply {
+                action = SmartNavService.ACTION_PUSH_ALERT
+            }
+            startService(intent)
+        } else {
+            Toast.makeText(this, "Hubungkan dulu ke SmartNav untuk tes popup", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun applyBrightness(percent: Int, immediate: Boolean) {
         val clamped = percent.coerceIn(10, 100)
         getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
@@ -347,6 +409,30 @@ class MainActivity : AppCompatActivity() {
             val b = SmartNavState.brightnessPercent.coerceIn(10, 100)
             seekBrightness.progress = b - 10
             tvBrightnessValue.text = "$b%"
+        }
+
+        // 6. Mode Standby & Now Playing
+        val mode = SmartNavState.standbyMode
+        styleModeButton(btnModeSpeed, mode == SmartNavState.MODE_SPEED)
+        styleModeButton(btnModeMochi, mode == SmartNavState.MODE_MOCHI)
+        styleModeButton(btnModeClock, mode == SmartNavState.MODE_CLOCK)
+
+        val media = SmartNavState.mediaData
+        tvMediaNowPlaying.text = if (media.playing && media.title.isNotEmpty()) {
+            val artistPart = if (media.artist.isNotEmpty()) " - ${media.artist}" else ""
+            "Musik: ${media.title}$artistPart"
+        } else {
+            "Musik: Tidak ada lagu diputar"
+        }
+    }
+
+    private fun styleModeButton(button: MaterialButton, selected: Boolean) {
+        if (selected) {
+            button.backgroundTintList = ContextCompat.getColorStateList(this, R.color.accent_green)
+            button.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        } else {
+            button.backgroundTintList = ContextCompat.getColorStateList(this, R.color.card_bg)
+            button.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
         }
     }
 }

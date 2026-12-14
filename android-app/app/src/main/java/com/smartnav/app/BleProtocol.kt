@@ -55,6 +55,37 @@ object BleProtocol {
     }
 
     /**
+     * Format paket Mode Standby:
+     * M|mode (0 = Speed + Musik, 1 = Animasi Mochi, 2 = Jam Digital)
+     */
+    fun buildStandbyModePacket(mode: Int): ByteArray {
+        val clamped = mode.coerceIn(0, 2)
+        return "M|$clamped".toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Format paket Now Playing Musik:
+     * P|playing(0/1)|title|artist
+     */
+    fun buildMediaPacket(playing: Boolean, title: String, artist: String): ByteArray {
+        if (!playing) {
+            return "P|0||".toByteArray(Charsets.UTF_8)
+        }
+        val payload = "P|1|${sanitize(title, 44)}|${sanitize(artist, 32)}"
+        return payload.toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Format paket Popup Notifikasi (Telepon / WhatsApp):
+     * A|kind(C/W)|sender|message
+     */
+    fun buildAlertPacket(kind: String, sender: String, message: String): ByteArray {
+        val k = if (kind == "C") "C" else "W"
+        val payload = "A|$k|${sanitize(sender, 28)}|${sanitize(message, 64)}"
+        return payload.toByteArray(Charsets.UTF_8)
+    }
+
+    /**
      * Format paket Navigasi:
      * N|active|turnDistance|streetOrDirections|eta|tripInfo
      */

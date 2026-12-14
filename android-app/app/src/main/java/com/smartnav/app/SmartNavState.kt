@@ -28,7 +28,24 @@ data class TelemetryData(
     val battery: Int = -1
 )
 
+data class MediaData(
+    val playing: Boolean = false,
+    val title: String = "",
+    val artist: String = ""
+)
+
+data class AlertData(
+    val id: Long = 0L,
+    val kind: String = "W", // "C" = Call, "W" = WhatsApp
+    val sender: String = "",
+    val message: String = ""
+)
+
 object SmartNavState {
+    const val MODE_SPEED = 0
+    const val MODE_MOCHI = 1
+    const val MODE_CLOCK = 2
+
     @Volatile
     var connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED
         private set
@@ -55,6 +72,22 @@ object SmartNavState {
 
     @Volatile
     var brightnessPercent: Int = 100
+        private set
+
+    @Volatile
+    var standbyMode: Int = MODE_SPEED
+        private set
+
+    @Volatile
+    var popupEnabled: Boolean = true
+        private set
+
+    @Volatile
+    var mediaData: MediaData = MediaData()
+        private set
+
+    @Volatile
+    var latestAlert: AlertData? = null
         private set
 
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
@@ -97,6 +130,32 @@ object SmartNavState {
 
     fun updateBrightness(percent: Int) {
         brightnessPercent = percent.coerceIn(10, 100)
+        notifyListeners()
+    }
+
+    fun updateStandbyMode(mode: Int) {
+        standbyMode = mode.coerceIn(0, 2)
+        notifyListeners()
+    }
+
+    fun updatePopupEnabled(enabled: Boolean) {
+        popupEnabled = enabled
+        notifyListeners()
+    }
+
+    fun updateMedia(data: MediaData) {
+        if (mediaData == data) return
+        mediaData = data
+        notifyListeners()
+    }
+
+    fun postAlert(kind: String, sender: String, message: String) {
+        latestAlert = AlertData(
+            id = System.currentTimeMillis(),
+            kind = kind,
+            sender = sender,
+            message = message
+        )
         notifyListeners()
     }
 }

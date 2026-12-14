@@ -46,6 +46,9 @@ class SmartNavService : Service(), LocationListener {
         const val ACTION_STOP = "com.smartnav.app.ACTION_STOP"
         const val ACTION_PUSH_NAV = "com.smartnav.app.ACTION_PUSH_NAV"
         const val ACTION_SET_BRIGHTNESS = "com.smartnav.app.ACTION_SET_BRIGHTNESS"
+        const val ACTION_SET_MODE = "com.smartnav.app.ACTION_SET_MODE"
+        const val ACTION_PUSH_MEDIA = "com.smartnav.app.ACTION_PUSH_MEDIA"
+        const val ACTION_PUSH_ALERT = "com.smartnav.app.ACTION_PUSH_ALERT"
 
         private const val CHANNEL_ID = "smartnav_service_channel"
         private const val NOTIF_ID = 1001
@@ -112,6 +115,11 @@ class SmartNavService : Service(), LocationListener {
         bluetoothAdapter = btManager?.adapter
         locationManager = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         createNotificationChannel()
+
+        val prefs = getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
+        SmartNavState.updateBrightness(prefs.getInt("brightness", 100))
+        SmartNavState.updateStandbyMode(prefs.getInt("standby_mode", SmartNavState.MODE_SPEED))
+        SmartNavState.updatePopupEnabled(prefs.getBoolean("popup_enabled", true))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -133,6 +141,27 @@ class SmartNavService : Service(), LocationListener {
             ACTION_SET_BRIGHTNESS -> {
                 if (isReadyToSend) {
                     sendBrightnessNow()
+                }
+                return START_STICKY
+            }
+
+            ACTION_SET_MODE -> {
+                if (isReadyToSend) {
+                    sendStandbyModeNow()
+                }
+                return START_STICKY
+            }
+
+            ACTION_PUSH_MEDIA -> {
+                if (isReadyToSend) {
+                    sendMediaNow()
+                }
+                return START_STICKY
+            }
+
+            ACTION_PUSH_ALERT -> {
+                if (isReadyToSend) {
+                    sendLatestAlertNow()
                 }
                 return START_STICKY
             }
@@ -470,9 +499,11 @@ class SmartNavService : Service(), LocationListener {
                 )
                 updateForegroundNotification("Terhubung ke $devName")
 
-                // Langsung sinkron jam, speed, kecerahan, dan navigasi saat baru connect
+                // Langsung sinkron jam, speed, kecerahan, mode standby, musik, dan navigasi
                 sendTelemetryNow()
                 sendBrightnessNow()
+                sendStandbyModeNow()
+                sendMediaNow()
                 pushNavigationNow(forceIcon = true)
             }
         }
@@ -495,6 +526,29 @@ class SmartNavService : Service(), LocationListener {
         if (!isReadyToSend) return
         val dc = dataChar ?: return
         val packet = BleProtocol.buildBrightnessPacket(SmartNavState.brightnessPercent)
+        enqueueWrite(dc, packet)
+    }
+
+    private fun sendStandbyModeNow() {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        val packet = BleProtocol.buildStandbyModePacket(SmartNavState.standbyMode)
+        enqueueWrite(dc, packet)
+    }
+
+    private fun sendMediaNow() {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        val media = SmartNavState.mediaData
+        val packet = BleProtocol.buildMediaPacket(media.playing, media.title, media.artist)
+        enqueueWrite(dc, packet)
+    }
+
+    private fun sendLatestAlertNow() {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        val alert = SmartNavState.latestAlert ?: return
+        val packet = BleProtocol.buildAlertPacket(alert.kind, alert.sender, alert.message)
         enqueueWrite(dc, packet)
     }
 
