@@ -107,9 +107,9 @@ object BleProtocol {
         return crc.value
     }
 
-    /**
+    /*
      * Memecah 288 byte ikon menjadi potongan paket dengan header 3 byte:
-     * [offsetLo][offsetHi][flags: 0x01 = chunk terakhir][data...]
+     * byte 0 = offsetLo, byte 1 = offsetHi, byte 2 = flags (0x01 = chunk terakhir), byte 3.. = data
      */
     fun buildIconChunks(iconBytes: ByteArray, maxWriteBytes: Int): List<ByteArray> {
         val payloadPerChunk = (maxWriteBytes - 3).coerceAtLeast(16)
