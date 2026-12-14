@@ -46,6 +46,15 @@ object BleProtocol {
     }
 
     /**
+     * Format paket Kecerahan Layar (PWM 10..100%):
+     * B|percent
+     */
+    fun buildBrightnessPacket(percent: Int): ByteArray {
+        val clamped = percent.coerceIn(10, 100)
+        return "B|$clamped".toByteArray(Charsets.UTF_8)
+    }
+
+    /**
      * Format paket Navigasi:
      * N|active|turnDistance|streetOrDirections|eta|tripInfo
      */

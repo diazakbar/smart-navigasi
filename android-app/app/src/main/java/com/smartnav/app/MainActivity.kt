@@ -1,12 +1,14 @@
 package com.smartnav.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +35,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvNotifAccess: TextView
     private lateinit var btnNotifSettings: MaterialButton
     private lateinit var btnTestNav: MaterialButton
+
+    private lateinit var tvBrightnessValue: TextView
+    private lateinit var seekBrightness: SeekBar
+    private lateinit var btnPresetNight: MaterialButton
+    private lateinit var btnPresetDay: MaterialButton
+
+    private var lastBrightnessPushMs = 0L
+    private var isDraggingBrightness = false
 
     private val stateListener: () -> Unit = {
         runOnUiThread { renderUi() }
@@ -76,6 +86,46 @@ class MainActivity : AppCompatActivity() {
         tvNotifAccess = findViewById(R.id.tvNotifAccess)
         btnNotifSettings = findViewById(R.id.btnNotifSettings)
         btnTestNav = findViewById(R.id.btnTestNav)
+
+        tvBrightnessValue = findViewById(R.id.tvBrightnessValue)
+        seekBrightness = findViewById(R.id.seekBrightness)
+        btnPresetNight = findViewById(R.id.btnPresetNight)
+        btnPresetDay = findViewById(R.id.btnPresetDay)
+
+        // Muat kecerahan tersimpan terakhir
+        val prefs = getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
+        val savedBrightness = prefs.getInt("brightness", 100).coerceIn(10, 100)
+        SmartNavState.updateBrightness(savedBrightness)
+        seekBrightness.progress = savedBrightness - 10
+        tvBrightnessValue.text = "$savedBrightness%"
+
+        seekBrightness.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val percent = (progress + 10).coerceIn(10, 100)
+                tvBrightnessValue.text = "$percent%"
+                if (fromUser) {
+                    applyBrightness(percent, immediate = false)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isDraggingBrightness = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isDraggingBrightness = false
+                val percent = ((seekBar?.progress ?: 90) + 10).coerceIn(10, 100)
+                applyBrightness(percent, immediate = true)
+            }
+        })
+
+        btnPresetNight.setOnClickListener {
+            applyBrightness(25, immediate = true)
+        }
+
+        btnPresetDay.setOnClickListener {
+            applyBrightness(100, immediate = true)
+        }
 
         btnToggleConnect.setOnClickListener {
             if (SmartNavState.isServiceRunning) {
@@ -182,6 +232,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyBrightness(percent: Int, immediate: Boolean) {
+        val clamped = percent.coerceIn(10, 100)
+        getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putInt("brightness", clamped)
+            .apply()
+
+        SmartNavState.updateBrightness(clamped)
+
+        val now = System.currentTimeMillis()
+        if (SmartNavState.isServiceRunning && (immediate || now - lastBrightnessPushMs >= 80L)) {
+            lastBrightnessPushMs = now
+            val intent = Intent(this, SmartNavService::class.java).apply {
+                action = SmartNavService.ACTION_SET_BRIGHTNESS
+            }
+            startService(intent)
+        }
+    }
+
     private fun isNotificationAccessEnabled(): Boolean {
         val enabledPackages = NotificationManagerCompat.getEnabledListenerPackages(this)
         return enabledPackages.contains(packageName)
@@ -271,6 +340,13 @@ class MainActivity : AppCompatActivity() {
             "Hentikan Tes Navigasi"
         } else {
             "Tes Kirim Navigasi ke ESP32"
+        }
+
+        // 5. Kecerahan Layar
+        if (!isDraggingBrightness) {
+            val b = SmartNavState.brightnessPercent.coerceIn(10, 100)
+            seekBrightness.progress = b - 10
+            tvBrightnessValue.text = "$b%"
         }
     }
 }

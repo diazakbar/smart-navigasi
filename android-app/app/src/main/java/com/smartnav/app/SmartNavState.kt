@@ -53,6 +53,10 @@ object SmartNavState {
     var telemetry: TelemetryData = TelemetryData()
         private set
 
+    @Volatile
+    var brightnessPercent: Int = 100
+        private set
+
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
     fun addListener(listener: () -> Unit) {
@@ -88,6 +92,11 @@ object SmartNavState {
 
     fun updateNavigation(data: NavData) {
         navData = data
+        notifyListeners()
+    }
+
+    fun updateBrightness(percent: Int) {
+        brightnessPercent = percent.coerceIn(10, 100)
         notifyListeners()
     }
 }

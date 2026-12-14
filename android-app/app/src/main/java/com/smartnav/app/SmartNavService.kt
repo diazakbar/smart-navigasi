@@ -45,6 +45,7 @@ class SmartNavService : Service(), LocationListener {
         const val ACTION_START = "com.smartnav.app.ACTION_START"
         const val ACTION_STOP = "com.smartnav.app.ACTION_STOP"
         const val ACTION_PUSH_NAV = "com.smartnav.app.ACTION_PUSH_NAV"
+        const val ACTION_SET_BRIGHTNESS = "com.smartnav.app.ACTION_SET_BRIGHTNESS"
 
         private const val CHANNEL_ID = "smartnav_service_channel"
         private const val NOTIF_ID = 1001
@@ -125,6 +126,13 @@ class SmartNavService : Service(), LocationListener {
             ACTION_PUSH_NAV -> {
                 if (isReadyToSend) {
                     pushNavigationNow(forceIcon = false)
+                }
+                return START_STICKY
+            }
+
+            ACTION_SET_BRIGHTNESS -> {
+                if (isReadyToSend) {
+                    sendBrightnessNow()
                 }
                 return START_STICKY
             }
@@ -462,8 +470,9 @@ class SmartNavService : Service(), LocationListener {
                 )
                 updateForegroundNotification("Terhubung ke $devName")
 
-                // Langsung sinkron jam, speed, dan navigasi saat baru connect
+                // Langsung sinkron jam, speed, kecerahan, dan navigasi saat baru connect
                 sendTelemetryNow()
+                sendBrightnessNow()
                 pushNavigationNow(forceIcon = true)
             }
         }
@@ -482,6 +491,13 @@ class SmartNavService : Service(), LocationListener {
     }
 
     // ===================== PENGIRIMAN DATA KE ESP32 =====================
+    private fun sendBrightnessNow() {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        val packet = BleProtocol.buildBrightnessPacket(SmartNavState.brightnessPercent)
+        enqueueWrite(dc, packet)
+    }
+
     private fun sendTelemetryNow() {
         // Jika tidak ada sinyal GPS > 6 detik, reset speed ke 0
         val now = System.currentTimeMillis()
