@@ -12,10 +12,12 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -56,6 +58,7 @@ class SmartNavService : Service(), LocationListener {
         private const val RECONNECT_DELAY_MS = 3_500L
         private const val TELEMETRY_INTERVAL_MS = 1_000L
         private const val WRITE_TIMEOUT_MS = 800L
+        private const val GPS_IDLE_PAUSE_MS = 60_000L
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -69,6 +72,9 @@ class SmartNavService : Service(), LocationListener {
     private var isScanning = false
     private var isReadyToSend = false
     private var shouldAutoReconnect = true
+    private var isInitialScan = true
+    private var isGpsRunning = false
+    private var userChangedModeWhileDisconnected = false
     private var maxWriteBytes = 20 // Diperbarui otomatis setelah MTU negotiation
 
     private var currentSpeedKmh = 0
@@ -98,12 +104,21 @@ class SmartNavService : Service(), LocationListener {
         if (isScanning) {
             stopBleScan()
             if (shouldAutoReconnect && SmartNavState.connectionStatus != ConnectionStatus.CONNECTED) {
+                isInitialScan = false
                 SmartNavState.updateConnection(
                     ConnectionStatus.SCANNING,
                     "SmartNav belum ditemukan, mencoba ulang..."
                 )
                 handler.postDelayed({ startBleScan() }, RECONNECT_DELAY_MS)
             }
+        }
+    }
+
+    private val gpsIdlePauseRunnable = Runnable {
+        if (!isReadyToSend && isGpsRunning) {
+            stopGpsUpdates()
+            hasGpsFix = false
+            currentSpeedKmh = 0
         }
     }
 
@@ -147,7 +162,10 @@ class SmartNavService : Service(), LocationListener {
 
             ACTION_SET_MODE -> {
                 if (isReadyToSend) {
+                    userChangedModeWhileDisconnected = false
                     sendStandbyModeNow()
+                } else {
+                    userChangedModeWhileDisconnected = true
                 }
                 return START_STICKY
             }
@@ -168,9 +186,11 @@ class SmartNavService : Service(), LocationListener {
 
             else -> {
                 shouldAutoReconnect = true
+                isInitialScan = true
                 startForegroundSafe()
                 SmartNavState.updateServiceRunning(true)
                 startGpsUpdates()
+                scheduleGpsIdlePause()
                 handler.removeCallbacks(telemetryRunnable)
                 handler.post(telemetryRunnable)
 
@@ -258,7 +278,7 @@ class SmartNavService : Service(), LocationListener {
     // ===================== GPS SPEEDOMETER =====================
     @SuppressLint("MissingPermission")
     private fun startGpsUpdates() {
-        if (!hasLocationPermission()) return
+        if (isGpsRunning || !hasLocationPermission()) return
         try {
             val lm = locationManager ?: return
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
@@ -269,15 +289,26 @@ class SmartNavService : Service(), LocationListener {
                     this,
                     Looper.getMainLooper()
                 )
+                isGpsRunning = true
             }
         } catch (_: Exception) {
         }
     }
 
     private fun stopGpsUpdates() {
+        handler.removeCallbacks(gpsIdlePauseRunnable)
+        if (!isGpsRunning) return
         try {
             locationManager?.removeUpdates(this)
         } catch (_: Exception) {
+        }
+        isGpsRunning = false
+    }
+
+    private fun scheduleGpsIdlePause() {
+        handler.removeCallbacks(gpsIdlePauseRunnable)
+        if (!isReadyToSend) {
+            handler.postDelayed(gpsIdlePauseRunnable, GPS_IDLE_PAUSE_MS)
         }
     }
 
@@ -347,12 +378,23 @@ class SmartNavService : Service(), LocationListener {
         SmartNavState.updateConnection(ConnectionStatus.SCANNING, "Mencari ESP32 SmartNav...")
         updateForegroundNotification("Mencari ESP32 SmartNav...")
 
+        // ScanFilter wajib dipakai di Android 8.1+ agar auto-reconnect tetap jalan saat layar HP mati
+        val filters = listOf(
+            ScanFilter.Builder()
+                .setServiceUuid(ParcelUuid(BleProtocol.SERVICE_UUID))
+                .build()
+        )
+        val scanMode = if (isInitialScan) {
+            ScanSettings.SCAN_MODE_LOW_LATENCY
+        } else {
+            ScanSettings.SCAN_MODE_BALANCED
+        }
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(scanMode)
             .build()
 
         try {
-            bleScanner?.startScan(null, settings, scanCallback)
+            bleScanner?.startScan(filters, settings, scanCallback)
             handler.removeCallbacks(scanTimeoutRunnable)
             handler.postDelayed(scanTimeoutRunnable, SCAN_TIMEOUT_MS)
         } catch (e: Exception) {
@@ -436,6 +478,8 @@ class SmartNavService : Service(), LocationListener {
                     closeGatt()
 
                     if (shouldAutoReconnect) {
+                        isInitialScan = false
+                        scheduleGpsIdlePause()
                         SmartNavState.updateConnection(
                             ConnectionStatus.SCANNING,
                             "Koneksi terputus, mencari ulang SmartNav..."
@@ -486,6 +530,8 @@ class SmartNavService : Service(), LocationListener {
 
                 isReadyToSend = true
                 lastSentIconCrc = 0L
+                handler.removeCallbacks(gpsIdlePauseRunnable)
+                startGpsUpdates()
                 val devName = try {
                     gatt.device.name ?: BleProtocol.DEVICE_NAME
                 } catch (_: Exception) {
@@ -499,13 +545,52 @@ class SmartNavService : Service(), LocationListener {
                 )
                 updateForegroundNotification("Terhubung ke $devName")
 
-                // Langsung sinkron jam, speed, kecerahan, mode standby, musik, dan navigasi
+                // Aktifkan notifikasi 2 arah (agar double-tap touch di ESP32 ikut sinkron ke APK)
+                enableDataNotifications(gatt, dataChar!!)
+
+                // Langsung sinkron jam, speed, kecerahan, musik, dan navigasi
                 sendTelemetryNow()
                 sendBrightnessNow()
-                sendStandbyModeNow()
+                // Kirim mode hanya jika user mengubahnya di APK saat terputus, agar tidak menimpa pilihan touch ESP32
+                if (userChangedModeWhileDisconnected) {
+                    userChangedModeWhileDisconnected = false
+                    sendStandbyModeNow()
+                }
                 sendMediaNow()
                 pushNavigationNow(forceIcon = true)
             }
+        }
+
+        override fun onDescriptorWrite(
+            gatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            handler.post {
+                handler.removeCallbacks(writeTimeoutRunnable)
+                isWriting = false
+                processNextWrite()
+            }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
+                val bytes = characteristic.value ?: return
+                handleIncomingDataPacket(bytes)
+            }
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            value: ByteArray
+        ) {
+            handleIncomingDataPacket(value)
         }
 
         override fun onCharacteristicWrite(
@@ -517,6 +602,49 @@ class SmartNavService : Service(), LocationListener {
                 handler.removeCallbacks(writeTimeoutRunnable)
                 isWriting = false
                 processNextWrite()
+            }
+        }
+    }
+
+    // ===================== NOTIFIKASI 2 ARAH (ESP32 -> APK) =====================
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun enableDataNotifications(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        if (!hasBleConnectPermission()) return
+        try {
+            gatt.setCharacteristicNotification(characteristic, true)
+            val cccd = characteristic.getDescriptor(BleProtocol.CCCD_UUID) ?: return
+            isWriting = true
+            handler.removeCallbacks(writeTimeoutRunnable)
+            handler.postDelayed(writeTimeoutRunnable, WRITE_TIMEOUT_MS)
+
+            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                gatt.writeDescriptor(cccd)
+            }
+            if (!started) {
+                handler.removeCallbacks(writeTimeoutRunnable)
+                isWriting = false
+            }
+        } catch (_: Exception) {
+            handler.removeCallbacks(writeTimeoutRunnable)
+            isWriting = false
+        }
+    }
+
+    private fun handleIncomingDataPacket(bytes: ByteArray) {
+        val text = String(bytes, Charsets.UTF_8).trim()
+        if (text.startsWith("M|")) {
+            val mode = text.substring(2).toIntOrNull()?.coerceIn(0, 2) ?: return
+            handler.post {
+                getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt("standby_mode", mode)
+                    .apply()
+                userChangedModeWhileDisconnected = false
+                SmartNavState.updateStandbyMode(mode)
             }
         }
     }
