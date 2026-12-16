@@ -51,6 +51,8 @@ class SmartNavService : Service(), LocationListener {
         const val ACTION_SET_MODE = "com.smartnav.app.ACTION_SET_MODE"
         const val ACTION_PUSH_MEDIA = "com.smartnav.app.ACTION_PUSH_MEDIA"
         const val ACTION_PUSH_ALERT = "com.smartnav.app.ACTION_PUSH_ALERT"
+        const val ACTION_SET_BUZZER = "com.smartnav.app.ACTION_SET_BUZZER"
+        const val ACTION_TEST_BUZZER = "com.smartnav.app.ACTION_TEST_BUZZER"
 
         private const val CHANNEL_ID = "smartnav_service_channel"
         private const val NOTIF_ID = 1001
@@ -135,6 +137,15 @@ class SmartNavService : Service(), LocationListener {
         SmartNavState.updateBrightness(prefs.getInt("brightness", 100))
         SmartNavState.updateStandbyMode(prefs.getInt("standby_mode", SmartNavState.MODE_SPEED))
         SmartNavState.updatePopupEnabled(prefs.getBoolean("popup_enabled", true))
+        SmartNavState.updateBuzzerSettings(
+            BuzzerSettings(
+                master = prefs.getBoolean("bz_master", true),
+                maps = prefs.getBoolean("bz_maps", true),
+                notif = prefs.getBoolean("bz_notif", true),
+                battery = prefs.getBoolean("bz_battery", true),
+                system = prefs.getBoolean("bz_system", true)
+            )
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -180,6 +191,20 @@ class SmartNavService : Service(), LocationListener {
             ACTION_PUSH_ALERT -> {
                 if (isReadyToSend) {
                     sendLatestAlertNow()
+                }
+                return START_STICKY
+            }
+
+            ACTION_SET_BUZZER -> {
+                if (isReadyToSend) {
+                    sendBuzzerConfigNow()
+                }
+                return START_STICKY
+            }
+
+            ACTION_TEST_BUZZER -> {
+                if (isReadyToSend) {
+                    sendBuzzerTestNow()
                 }
                 return START_STICKY
             }
@@ -548,9 +573,10 @@ class SmartNavService : Service(), LocationListener {
                 // Aktifkan notifikasi 2 arah (agar double-tap touch di ESP32 ikut sinkron ke APK)
                 enableDataNotifications(gatt, dataChar!!)
 
-                // Langsung sinkron jam, speed, kecerahan, musik, dan navigasi
+                // Langsung sinkron jam, speed, kecerahan, buzzer, musik, dan navigasi
                 sendTelemetryNow()
                 sendBrightnessNow()
+                sendBuzzerConfigNow()
                 // Kirim mode hanya jika user mengubahnya di APK saat terputus, agar tidak menimpa pilihan touch ESP32
                 if (userChangedModeWhileDisconnected) {
                     userChangedModeWhileDisconnected = false
@@ -678,6 +704,26 @@ class SmartNavService : Service(), LocationListener {
         val alert = SmartNavState.latestAlert ?: return
         val packet = BleProtocol.buildAlertPacket(alert.kind, alert.sender, alert.message)
         enqueueWrite(dc, packet)
+    }
+
+    private fun sendBuzzerConfigNow() {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        val bz = SmartNavState.buzzerSettings
+        val packet = BleProtocol.buildBuzzerConfigPacket(
+            master = bz.master,
+            maps = bz.maps,
+            notif = bz.notif,
+            battery = bz.battery,
+            system = bz.system
+        )
+        enqueueWrite(dc, packet)
+    }
+
+    private fun sendBuzzerTestNow() {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        enqueueWrite(dc, BleProtocol.buildBuzzerTestPacket())
     }
 
     private fun sendTelemetryNow() {

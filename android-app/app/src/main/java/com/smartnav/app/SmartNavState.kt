@@ -41,6 +41,14 @@ data class AlertData(
     val message: String = ""
 )
 
+data class BuzzerSettings(
+    val master: Boolean = true,
+    val maps: Boolean = true,
+    val notif: Boolean = true,
+    val battery: Boolean = true,
+    val system: Boolean = true
+)
+
 object SmartNavState {
     const val MODE_SPEED = 0
     const val MODE_MOCHI = 1
@@ -88,6 +96,10 @@ object SmartNavState {
 
     @Volatile
     var latestAlert: AlertData? = null
+        private set
+
+    @Volatile
+    var buzzerSettings: BuzzerSettings = BuzzerSettings()
         private set
 
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
@@ -156,6 +168,12 @@ object SmartNavState {
             sender = sender,
             message = message
         )
+        notifyListeners()
+    }
+
+    fun updateBuzzerSettings(settings: BuzzerSettings) {
+        if (buzzerSettings == settings) return
+        buzzerSettings = settings
         notifyListeners()
     }
 }

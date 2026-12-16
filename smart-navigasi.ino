@@ -8,6 +8,7 @@
  * - mpu_sensor.h  : Driver MPU6050 (sudut nikung, guncangan/polisi tidur, rem)
  * - ble_handler.h : BLE Server & parser paket dari APK SmartNav
  * - touch_handler.h: Sensor touch TTP223 (double-tap ganti mode, anti hujan)
+ * - buzzer_handler.h: Buzzer aktif non-blocking (pola bip Maps/Notif/Baterai/Touch)
  * - ui_screens.h  : Tampilan Navigasi, Speedometer, Jam, Now Playing, & Popup
  * - ui_mochi.h    : Animasi mata Mochi v2 (double-buffer, fisika pegas, partikel)
  *
@@ -22,6 +23,7 @@
 #include "mpu_sensor.h"
 #include "ble_handler.h"
 #include "touch_handler.h"
+#include "buzzer_handler.h"
 #include "ui_screens.h"
 #include "ui_mochi.h"
 
@@ -32,12 +34,14 @@ void setup() {
 
   randomSeed(esp_random());
 
-  // Muat kecerahan & mode standby terakhir dari memori NVS
+  // Muat kecerahan, mode standby, & pengaturan buzzer terakhir dari memori NVS
   pinMode(TFT_BL, OUTPUT);
   prefs.begin("smartnav", false);
   sharedBrightness = constrain(prefs.getInt("bl", 100), 10, 100);
   sharedStandbyMode = constrain(prefs.getInt("mode", MODE_SPEED), 0, 2);
   uiStandbyMode = sharedStandbyMode;
+  uiBuzzer = unpackBuzzerConfig(prefs.getUChar("bz_cfg", 0x1F));
+  sharedBuzzer = uiBuzzer;
   applyBacklight(sharedBrightness);
 
   // Inisialisasi SPI (MISO = -1 agar pin TFT_BL tidak bentrok) & layar TFT
@@ -48,19 +52,28 @@ void setup() {
   tft.setRotation(TFT_ROTATION);
   drawSplashScreen();
 
-  // Inisialisasi sensor MPU6050 (opsional, auto-detect), touch TTP223, Mochi, & BLE Server
+  // Inisialisasi sensor MPU6050 (opsional, auto-detect), touch TTP223, buzzer, Mochi, & BLE Server
   initMpu6050();
   initTouchSensor();
+  initBuzzer();
   initMochi();  // Alokasi canvas animasi sebelum BLE (butuh ~25 KB RAM)
   initBleServer();
+  playBuzzer(BZ_BOOT);
 
-  delay(600);
+  unsigned long splashEnd = millis() + 600UL;
+  while (millis() < splashEnd) {
+    pollBuzzer();
+    delay(5);
+  }
   tft.fillScreen(COLOR_BG);
   Serial.printf("[BLE] Siap! Nama: %s | Mode: %d | BL: %d%%\n",
                 BLE_DEVICE_NAME, uiStandbyMode, currentBrightness);
 }
 
 void loop() {
+  // Update buzzer non-blocking di paling awal agar tidak pernah macet menyala saat popup/navigasi
+  pollBuzzer();
+
   if (restartAdv) {
     restartAdv = false;
     delay(400);
@@ -71,11 +84,13 @@ void loop() {
   bool localConnected;
   bool localConnDirty, localTelDirty, localNavDirty, localIconDirty;
   bool localBlDirty, localModeDirty, localMediaDirty, localAlertDirty;
+  bool localBzCfgDirty, localBzTestDirty;
   int localBrightness, localMode;
   TelemetryState localTel;
   NavState localNav;
   MediaState localMedia;
   AlertState localAlert;
+  BuzzerConfig localBzCfg;
 
   portENTER_CRITICAL(&dataMux);
   localConnected = bleConnected;
@@ -87,6 +102,8 @@ void loop() {
   localModeDirty = modeDirty;
   localMediaDirty = mediaDirty;
   localAlertDirty = alertDirty;
+  localBzCfgDirty = buzzerCfgDirty;
+  localBzTestDirty = buzzerTestDirty;
 
   connDirty = false;
   telDirty = false;
@@ -96,6 +113,8 @@ void loop() {
   modeDirty = false;
   mediaDirty = false;
   alertDirty = false;
+  buzzerCfgDirty = false;
+  buzzerTestDirty = false;
 
   localBrightness = sharedBrightness;
   localMode = sharedStandbyMode;
@@ -103,6 +122,7 @@ void loop() {
   localNav = sharedNav;
   localMedia = sharedMedia;
   localAlert = sharedAlert;
+  localBzCfg = sharedBuzzer;
   if (localIconDirty) {
     memcpy(uiIconBuf, sharedIconBuf, ICON_BYTES);
   }
@@ -117,6 +137,18 @@ void loop() {
   if (pendingBrightnessSave && (millis() - lastBrightnessChangeMs >= 1500)) {
     pendingBrightnessSave = false;
     prefs.putInt("bl", currentBrightness);
+  }
+
+  // 1b. Terapkan pengaturan buzzer dari APK & simpan ke NVS
+  if (localBzCfgDirty) {
+    uiBuzzer = localBzCfg;
+    prefs.putUChar("bz_cfg", packBuzzerConfig(uiBuzzer));
+    if (!uiBuzzer.master) {
+      stopBuzzer();
+    }
+  }
+  if (localBzTestDirty) {
+    playBuzzer(BZ_TEST);
   }
 
   // 2. Simpan perubahan mode standby ke NVS (dari APK)
@@ -138,6 +170,7 @@ void loop() {
     lastDrawnMochiMood = MOCHI_NONE;
     uiForceFull = true;
     notifyBleStandbyMode(uiStandbyMode);
+    playBuzzer(BZ_TOUCH);
     Serial.printf("[TOUCH] Double-tap! Mode Standby -> %d\n", uiStandbyMode);
   }
 
@@ -145,6 +178,7 @@ void loop() {
   if (localAlertDirty) {
     popupActive = true;
     popupExpireMs = millis() + POPUP_DURATION_MS;
+    playBuzzer((localAlert.kind == 'C') ? BZ_CALL : BZ_WA);
     drawStatusBar(localConnected, localTel);
     drawAlertPopup(localAlert);
     uiTel = localTel;
@@ -171,12 +205,24 @@ void loop() {
   static unsigned long pendingModeSyncMs = 0;
   if (localConnected && !uiConnected) {
     pendingModeSyncMs = millis() + 1500UL;  // Sinkron mode ESP32 -> APK setelah CCCD aktif
+    playBuzzer(BZ_BLE_CONN);
   } else if (!localConnected) {
+    if (uiConnected) {
+      playBuzzer(BZ_BLE_DISC);
+    }
     pendingModeSyncMs = 0;
   }
   if (pendingModeSyncMs != 0 && millis() >= pendingModeSyncMs) {
     pendingModeSyncMs = 0;
     notifyBleStandbyMode(uiStandbyMode);
+  }
+
+  // Monitor peringatan suara Navigasi Maps & Baterai HP Lemah
+  if (localNavDirty || !localConnected) {
+    handleNavBuzzer(localConnected, localNav);
+  }
+  if (localTelDirty || !localConnected) {
+    handleBatteryBuzzer(localConnected, localTel.battery);
   }
   if (navModeNow != uiNavMode || localConnected != uiConnected) {
     uiNavMode = navModeNow;

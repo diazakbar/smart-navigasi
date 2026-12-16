@@ -39,6 +39,14 @@ struct AlertState {
   char message[68];
 };
 
+struct BuzzerConfig {
+  bool master;     // Saklar utama ON/OFF
+  bool maps;       // Suara peringatan belok Google Maps
+  bool notif;      // Suara Telepon & WhatsApp
+  bool battery;    // Suara baterai HP lemah (<= 15%)
+  bool system;     // Suara Touch double-tap, Boot, BLE connect/disconnect
+};
+
 enum MochiMood {
   MOCHI_NONE,
   MOCHI_NORMAL,
@@ -64,6 +72,7 @@ TelemetryState sharedTel = {"--:--", "SmartNav", -1, 0, false};
 NavState sharedNav = {false, false, "", "", "", ""};
 MediaState sharedMedia = {false, "", ""};
 AlertState sharedAlert = {'W', "", ""};
+BuzzerConfig sharedBuzzer = {true, true, true, true, true};
 
 uint8_t sharedIconBuf[ICON_BYTES];
 uint8_t stagingIconBuf[ICON_BYTES];
@@ -78,6 +87,8 @@ volatile bool brightnessDirty = false;
 volatile bool modeDirty = false;
 volatile bool mediaDirty = false;
 volatile bool alertDirty = false;
+volatile bool buzzerCfgDirty = false;
+volatile bool buzzerTestDirty = false;
 
 volatile int sharedBrightness = 100;
 volatile int sharedStandbyMode = MODE_SPEED;
@@ -102,6 +113,7 @@ bool uiForceFull = true;
 TelemetryState uiTel = {"", "", -99, -1, false};
 NavState uiNav = {false, false, "", "", "", ""};
 MediaState uiMedia = {false, "", ""};
+BuzzerConfig uiBuzzer = {true, true, true, true, true};
 uint8_t uiIconBuf[ICON_BYTES];
 
 bool popupActive = false;
@@ -119,4 +131,22 @@ static inline void applyBacklight(int percent) {
   int pwmVal = map(clamped, 0, 100, 0, 255);
   analogWrite(TFT_BL, pwmVal);
   currentBrightness = clamped;
+}
+
+static inline uint8_t packBuzzerConfig(const BuzzerConfig& c) {
+  return (c.master ? 0x01 : 0) |
+         (c.maps ? 0x02 : 0) |
+         (c.notif ? 0x04 : 0) |
+         (c.battery ? 0x08 : 0) |
+         (c.system ? 0x10 : 0);
+}
+
+static inline BuzzerConfig unpackBuzzerConfig(uint8_t bits) {
+  BuzzerConfig c;
+  c.master  = (bits & 0x01) != 0;
+  c.maps    = (bits & 0x02) != 0;
+  c.notif   = (bits & 0x04) != 0;
+  c.battery = (bits & 0x08) != 0;
+  c.system  = (bits & 0x10) != 0;
+  return c;
 }

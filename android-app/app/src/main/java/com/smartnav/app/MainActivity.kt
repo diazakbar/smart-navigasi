@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.CompoundButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -49,8 +51,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPresetNight: MaterialButton
     private lateinit var btnPresetDay: MaterialButton
 
+    private lateinit var switchBuzzerMaster: SwitchMaterial
+    private lateinit var layoutBuzzerCategories: LinearLayout
+    private lateinit var switchBuzzerMaps: SwitchMaterial
+    private lateinit var switchBuzzerNotif: SwitchMaterial
+    private lateinit var switchBuzzerBattery: SwitchMaterial
+    private lateinit var switchBuzzerSystem: SwitchMaterial
+    private lateinit var btnTestBuzzer: MaterialButton
+
     private var lastBrightnessPushMs = 0L
     private var isDraggingBrightness = false
+    private var isUpdatingBuzzerUi = false
 
     private val stateListener: () -> Unit = {
         runOnUiThread { renderUi() }
@@ -107,15 +118,31 @@ class MainActivity : AppCompatActivity() {
         btnPresetNight = findViewById(R.id.btnPresetNight)
         btnPresetDay = findViewById(R.id.btnPresetDay)
 
+        switchBuzzerMaster = findViewById(R.id.switchBuzzerMaster)
+        layoutBuzzerCategories = findViewById(R.id.layoutBuzzerCategories)
+        switchBuzzerMaps = findViewById(R.id.switchBuzzerMaps)
+        switchBuzzerNotif = findViewById(R.id.switchBuzzerNotif)
+        switchBuzzerBattery = findViewById(R.id.switchBuzzerBattery)
+        switchBuzzerSystem = findViewById(R.id.switchBuzzerSystem)
+        btnTestBuzzer = findViewById(R.id.btnTestBuzzer)
+
         // Muat preferensi tersimpan terakhir
         val prefs = getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
         val savedBrightness = prefs.getInt("brightness", 100).coerceIn(10, 100)
         val savedMode = prefs.getInt("standby_mode", SmartNavState.MODE_SPEED).coerceIn(0, 2)
         val savedPopup = prefs.getBoolean("popup_enabled", true)
+        val savedBuzzer = BuzzerSettings(
+            master = prefs.getBoolean("bz_master", true),
+            maps = prefs.getBoolean("bz_maps", true),
+            notif = prefs.getBoolean("bz_notif", true),
+            battery = prefs.getBoolean("bz_battery", true),
+            system = prefs.getBoolean("bz_system", true)
+        )
 
         SmartNavState.updateBrightness(savedBrightness)
         SmartNavState.updateStandbyMode(savedMode)
         SmartNavState.updatePopupEnabled(savedPopup)
+        SmartNavState.updateBuzzerSettings(savedBuzzer)
 
         seekBrightness.progress = savedBrightness - 10
         tvBrightnessValue.text = "$savedBrightness%"
@@ -176,6 +203,30 @@ class MainActivity : AppCompatActivity() {
 
         btnTestNav.setOnClickListener {
             toggleTestNavigation()
+        }
+
+        val buzzerToggleListener = CompoundButton.OnCheckedChangeListener { _, _ ->
+            if (!isUpdatingBuzzerUi) {
+                saveAndPushBuzzerSettings()
+            }
+        }
+        switchBuzzerMaster.setOnCheckedChangeListener(buzzerToggleListener)
+        switchBuzzerMaps.setOnCheckedChangeListener(buzzerToggleListener)
+        switchBuzzerNotif.setOnCheckedChangeListener(buzzerToggleListener)
+        switchBuzzerBattery.setOnCheckedChangeListener(buzzerToggleListener)
+        switchBuzzerSystem.setOnCheckedChangeListener(buzzerToggleListener)
+
+        btnTestBuzzer.setOnClickListener {
+            if (!SmartNavState.buzzerSettings.master) {
+                Toast.makeText(this, "Aktifkan saklar Buzzer dulu untuk tes bunyi", Toast.LENGTH_SHORT).show()
+            } else if (!SmartNavState.isServiceRunning) {
+                Toast.makeText(this, "Hubungkan dulu ke SmartNav untuk tes buzzer", Toast.LENGTH_SHORT).show()
+            } else {
+                val intent = Intent(this, SmartNavService::class.java).apply {
+                    action = SmartNavService.ACTION_TEST_BUZZER
+                }
+                startService(intent)
+            }
         }
     }
 
@@ -291,6 +342,33 @@ class MainActivity : AppCompatActivity() {
             startService(intent)
         } else {
             Toast.makeText(this, "Hubungkan dulu ke SmartNav untuk tes popup", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun saveAndPushBuzzerSettings() {
+        val updated = BuzzerSettings(
+            master = switchBuzzerMaster.isChecked,
+            maps = switchBuzzerMaps.isChecked,
+            notif = switchBuzzerNotif.isChecked,
+            battery = switchBuzzerBattery.isChecked,
+            system = switchBuzzerSystem.isChecked
+        )
+        getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("bz_master", updated.master)
+            .putBoolean("bz_maps", updated.maps)
+            .putBoolean("bz_notif", updated.notif)
+            .putBoolean("bz_battery", updated.battery)
+            .putBoolean("bz_system", updated.system)
+            .apply()
+
+        SmartNavState.updateBuzzerSettings(updated)
+
+        if (SmartNavState.isServiceRunning) {
+            val intent = Intent(this, SmartNavService::class.java).apply {
+                action = SmartNavService.ACTION_SET_BUZZER
+            }
+            startService(intent)
         }
     }
 
@@ -424,6 +502,23 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Musik: Tidak ada lagu diputar"
         }
+
+        // 7. Pengaturan Buzzer & Suara
+        val bz = SmartNavState.buzzerSettings
+        isUpdatingBuzzerUi = true
+        switchBuzzerMaster.isChecked = bz.master
+        switchBuzzerMaps.isChecked = bz.maps
+        switchBuzzerNotif.isChecked = bz.notif
+        switchBuzzerBattery.isChecked = bz.battery
+        switchBuzzerSystem.isChecked = bz.system
+        isUpdatingBuzzerUi = false
+
+        val subEnabled = bz.master
+        switchBuzzerMaps.isEnabled = subEnabled
+        switchBuzzerNotif.isEnabled = subEnabled
+        switchBuzzerBattery.isEnabled = subEnabled
+        switchBuzzerSystem.isEnabled = subEnabled
+        layoutBuzzerCategories.alpha = if (subEnabled) 1.0f else 0.45f
     }
 
     private fun styleModeButton(button: MaterialButton, selected: Boolean) {

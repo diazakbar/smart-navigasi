@@ -87,6 +87,33 @@ object BleProtocol {
     }
 
     /**
+     * Format paket Pengaturan Buzzer Aktif:
+     * S|master|maps|notif|battery|system  (masing-masing 0 atau 1)
+     */
+    fun buildBuzzerConfigPacket(
+        master: Boolean,
+        maps: Boolean,
+        notif: Boolean,
+        battery: Boolean,
+        system: Boolean
+    ): ByteArray {
+        val m = if (master) 1 else 0
+        val nav = if (maps) 1 else 0
+        val al = if (notif) 1 else 0
+        val bat = if (battery) 1 else 0
+        val sys = if (system) 1 else 0
+        return "S|$m|$nav|$al|$bat|$sys".toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Format paket Tes Bunyi Buzzer:
+     * S|T
+     */
+    fun buildBuzzerTestPacket(): ByteArray {
+        return "S|T".toByteArray(Charsets.UTF_8)
+    }
+
+    /**
      * Format paket Navigasi:
      * N|active|turnDistance|streetOrDirections|eta|tripInfo
      */
