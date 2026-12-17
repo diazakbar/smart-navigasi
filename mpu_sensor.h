@@ -8,9 +8,11 @@
 // ===================== STATE SENSOR MPU6050 =====================
 bool mpuAvailable = false;
 uint8_t mpuAddr = 0x68;
+int mpuActiveLeanAxis = MPU_LEAN_AXIS;  // 0 = X, 1 = Y (auto-detect saat dipasang berdiri/miring)
+int mpuActiveFwdAxis = 1;               // 0 = X, 1 = Y, 2 = Z (sumbu maju/rem)
 float mpuBaseLean = 0.0f;
 float mpuBaseFwdG = 0.0f;
-float mpuLeanDeg = 0.0f;      // Negatif = miring kiri, Positif = miring kanan
+float mpuLeanDeg = 0.0f;                // Negatif = miring kiri, Positif = miring kanan
 float mpuSmoothLean = 0.0f;
 int lastDisplayedLean = 0;
 unsigned long mpuLastPollMs = 0;
@@ -44,6 +46,19 @@ static bool mpuReadRaw(int16_t& ax, int16_t& ay, int16_t& az,
   return true;
 }
 
+static inline float mpuCalcLeanAngle(float axG, float ayG, float azG) {
+  float lean = (mpuActiveLeanAxis == 0)
+                   ? atan2f(axG, sqrtf(ayG * ayG + azG * azG)) * 57.2958f
+                   : atan2f(ayG, sqrtf(axG * axG + azG * azG)) * 57.2958f;
+  return lean * MPU_LEAN_INVERT;
+}
+
+static inline float mpuGetFwdG(float axG, float ayG, float azG) {
+  if (mpuActiveFwdAxis == 0) return axG;
+  if (mpuActiveFwdAxis == 1) return ayG;
+  return azG;
+}
+
 static void initMpu6050() {
   Wire.begin(MPU_SDA, MPU_SCL);
   Wire.setClock(400000);
@@ -68,33 +83,50 @@ static void initMpu6050() {
   mpuWriteReg(0x1B, 0x08);  // GYRO_CONFIG: +-500 deg/s
   mpuWriteReg(0x1C, 0x08);  // ACCEL_CONFIG: +-4g (8192 LSB/g)
 
-  // Kalibrasi posisi netral (20 sampel cepat ~200ms)
-  float sumLean = 0.0f;
-  float sumFwd = 0.0f;
+  // Kalibrasi posisi netral (20 sampel cepat ~200ms) + auto-deteksi orientasi pemasangan
+  float sumAx = 0.0f, sumAy = 0.0f, sumAz = 0.0f;
   int validSamples = 0;
   for (int i = 0; i < 20; i++) {
     int16_t ax, ay, az, gx, gy, gz;
     if (mpuReadRaw(ax, ay, az, gx, gy, gz)) {
-      float axG = ax / 8192.0f;
-      float ayG = ay / 8192.0f;
-      float azG = az / 8192.0f;
-      float lean = (MPU_LEAN_AXIS == 0)
-                       ? atan2f(axG, sqrtf(ayG * ayG + azG * azG)) * 57.2958f
-                       : atan2f(ayG, sqrtf(axG * axG + azG * azG)) * 57.2958f;
-      float fwd = (MPU_LEAN_AXIS == 0) ? ayG : axG;
-      sumLean += lean * MPU_LEAN_INVERT;
-      sumFwd += fwd;
+      sumAx += ax / 8192.0f;
+      sumAy += ay / 8192.0f;
+      sumAz += az / 8192.0f;
       validSamples++;
     }
     delay(10);
   }
 
   if (validSamples > 0) {
-    mpuBaseLean = sumLean / validSamples;
-    mpuBaseFwdG = sumFwd / validSamples;
+    float avgAx = sumAx / validSamples;
+    float avgAy = sumAy / validSamples;
+    float avgAz = sumAz / validSamples;
+
+    // Jika sumbu lean pilihan ternyata menghadap gravitasi (dipasang berdiri/menyamping),
+    // otomatis pindah ke sumbu horizontal agar kiri & kanan tetap bertanda - dan +
+    mpuActiveLeanAxis = MPU_LEAN_AXIS;
+    if (mpuActiveLeanAxis == 0 && fabsf(avgAx) > 0.60f && fabsf(avgAy) < 0.50f) {
+      mpuActiveLeanAxis = 1;
+    } else if (mpuActiveLeanAxis == 1 && fabsf(avgAy) > 0.60f && fabsf(avgAx) < 0.50f) {
+      mpuActiveLeanAxis = 0;
+    }
+
+    // Pilih sumbu maju/rem (sumbu lain yang paling mendekati 0g saat tegak)
+    if (mpuActiveLeanAxis == 0) {
+      mpuActiveFwdAxis = (fabsf(avgAy) <= fabsf(avgAz)) ? 1 : 2;
+    } else {
+      mpuActiveFwdAxis = (fabsf(avgAx) <= fabsf(avgAz)) ? 0 : 2;
+    }
+
+    mpuBaseLean = mpuCalcLeanAngle(avgAx, avgAy, avgAz);
+    mpuBaseFwdG = mpuGetFwdG(avgAx, avgAy, avgAz);
     mpuAvailable = true;
     mpuLastPollMs = millis();
-    Serial.printf("[MPU] MPU6050 AKTIF di 0x%02X! Kalibrasi netral selesai.\n", mpuAddr);
+    Serial.printf("[MPU] AKTIF di 0x%02X | Axis Lean=%c Fwd=%c | BaseG=(%.2f,%.2f,%.2f)\n",
+                  mpuAddr,
+                  mpuActiveLeanAxis == 0 ? 'X' : 'Y',
+                  mpuActiveFwdAxis == 0 ? 'X' : (mpuActiveFwdAxis == 1 ? 'Y' : 'Z'),
+                  avgAx, avgAy, avgAz);
   }
 }
 
@@ -115,13 +147,13 @@ static void pollMpu6050() {
   float azG = az / 8192.0f;
 
   // Sudut miring + complementary filter agar halus
-  float accelLean = (MPU_LEAN_AXIS == 0)
-                        ? atan2f(axG, sqrtf(ayG * ayG + azG * azG)) * 57.2958f
-                        : atan2f(ayG, sqrtf(axG * axG + azG * azG)) * 57.2958f;
-  accelLean = (accelLean * MPU_LEAN_INVERT) - mpuBaseLean;
+  float accelLean = mpuCalcLeanAngle(axG, ayG, azG) - mpuBaseLean;
 
-  float gyroRate = ((MPU_LEAN_AXIS == 0) ? (gy / 65.5f) : (gx / 65.5f)) * MPU_LEAN_INVERT;
-  mpuLeanDeg = 0.90f * (mpuLeanDeg + gyroRate * dt) + 0.10f * accelLean;
+  // Pilih gyro rate pada sumbu maju (roll kiri/kanan)
+  int16_t rawGyro = (mpuActiveFwdAxis == 0) ? gx : ((mpuActiveFwdAxis == 1) ? gy : gz);
+  float gyroRate = (rawGyro / 65.5f) * MPU_LEAN_INVERT;
+
+  mpuLeanDeg = 0.85f * (mpuLeanDeg + gyroRate * dt) + 0.15f * accelLean;
   mpuLeanDeg = constrain(mpuLeanDeg, -55.0f, 55.0f);
   mpuSmoothLean = 0.75f * mpuSmoothLean + 0.25f * mpuLeanDeg;
 
@@ -137,7 +169,7 @@ static void pollMpu6050() {
 
   // Deteksi ngerem mendadak / akselerasi keras
   if (now > mpuReactUntilMs) {
-    float fwdDelta = ((MPU_LEAN_AXIS == 0) ? ayG : axG) - mpuBaseFwdG;
+    float fwdDelta = mpuGetFwdG(axG, ayG, azG) - mpuBaseFwdG;
     if (fwdDelta < -0.40f) {
       mpuReactMood = MOCHI_BRAKE;
       mpuReactUntilMs = now + 850;
