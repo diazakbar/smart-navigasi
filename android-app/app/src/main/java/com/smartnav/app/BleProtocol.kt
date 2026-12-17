@@ -87,22 +87,24 @@ object BleProtocol {
     }
 
     /**
-     * Format paket Pengaturan Buzzer Aktif:
-     * S|master|maps|notif|battery|system  (masing-masing 0 atau 1)
+     * Format paket Pengaturan Buzzer:
+     * S|master|maps|notif|battery|system|volume  (flag 0/1, volume 10..100)
      */
     fun buildBuzzerConfigPacket(
         master: Boolean,
         maps: Boolean,
         notif: Boolean,
         battery: Boolean,
-        system: Boolean
+        system: Boolean,
+        volume: Int = 100
     ): ByteArray {
         val m = if (master) 1 else 0
         val nav = if (maps) 1 else 0
         val al = if (notif) 1 else 0
         val bat = if (battery) 1 else 0
         val sys = if (system) 1 else 0
-        return "S|$m|$nav|$al|$bat|$sys".toByteArray(Charsets.UTF_8)
+        val vol = volume.coerceIn(10, 100)
+        return "S|$m|$nav|$al|$bat|$sys|$vol".toByteArray(Charsets.UTF_8)
     }
 
     /**

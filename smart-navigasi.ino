@@ -40,7 +40,7 @@ void setup() {
   sharedBrightness = constrain(prefs.getInt("bl", 100), 10, 100);
   sharedStandbyMode = constrain(prefs.getInt("mode", MODE_SPEED), 0, 2);
   uiStandbyMode = sharedStandbyMode;
-  uiBuzzer = unpackBuzzerConfig(prefs.getUChar("bz_cfg", 0x1F));
+  uiBuzzer = unpackBuzzerConfig(prefs.getUChar("bz_cfg", 0x1F), prefs.getInt("bz_vol", 100));
   sharedBuzzer = uiBuzzer;
   applyBacklight(sharedBrightness);
 
@@ -139,13 +139,21 @@ void loop() {
     prefs.putInt("bl", currentBrightness);
   }
 
-  // 1b. Terapkan pengaturan buzzer dari APK & simpan ke NVS
+  // 1b. Terapkan pengaturan buzzer dari APK & simpan ke NVS (debounce agar slider awet)
+  static bool pendingBuzzerSave = false;
+  static unsigned long lastBuzzerSaveMs = 0;
   if (localBzCfgDirty) {
     uiBuzzer = localBzCfg;
-    prefs.putUChar("bz_cfg", packBuzzerConfig(uiBuzzer));
+    pendingBuzzerSave = true;
+    lastBuzzerSaveMs = millis();
     if (!uiBuzzer.master) {
       stopBuzzer();
     }
+  }
+  if (pendingBuzzerSave && (millis() - lastBuzzerSaveMs >= 1500UL)) {
+    pendingBuzzerSave = false;
+    prefs.putUChar("bz_cfg", packBuzzerConfig(uiBuzzer));
+    prefs.putInt("bz_vol", uiBuzzer.volume);
   }
   if (localBzTestDirty) {
     playBuzzer(BZ_TEST);

@@ -45,6 +45,7 @@ struct BuzzerConfig {
   bool notif;      // Suara Telepon & WhatsApp
   bool battery;    // Suara baterai HP lemah (<= 15%)
   bool system;     // Suara Touch double-tap, Boot, BLE connect/disconnect
+  int volume;      // Volume buzzer pasif (10..100%)
 };
 
 enum MochiMood {
@@ -72,7 +73,7 @@ TelemetryState sharedTel = {"--:--", "SmartNav", -1, 0, false};
 NavState sharedNav = {false, false, "", "", "", ""};
 MediaState sharedMedia = {false, "", ""};
 AlertState sharedAlert = {'W', "", ""};
-BuzzerConfig sharedBuzzer = {true, true, true, true, true};
+BuzzerConfig sharedBuzzer = {true, true, true, true, true, 100};
 
 uint8_t sharedIconBuf[ICON_BYTES];
 uint8_t stagingIconBuf[ICON_BYTES];
@@ -113,7 +114,7 @@ bool uiForceFull = true;
 TelemetryState uiTel = {"", "", -99, -1, false};
 NavState uiNav = {false, false, "", "", "", ""};
 MediaState uiMedia = {false, "", ""};
-BuzzerConfig uiBuzzer = {true, true, true, true, true};
+BuzzerConfig uiBuzzer = {true, true, true, true, true, 100};
 uint8_t uiIconBuf[ICON_BYTES];
 
 bool popupActive = false;
@@ -143,12 +144,13 @@ static inline uint8_t packBuzzerConfig(const BuzzerConfig& c) {
          (c.system ? 0x10 : 0);
 }
 
-static inline BuzzerConfig unpackBuzzerConfig(uint8_t bits) {
+static inline BuzzerConfig unpackBuzzerConfig(uint8_t bits, int vol = 100) {
   BuzzerConfig c;
   c.master  = (bits & 0x01) != 0;
   c.maps    = (bits & 0x02) != 0;
   c.notif   = (bits & 0x04) != 0;
   c.battery = (bits & 0x08) != 0;
   c.system  = (bits & 0x10) != 0;
+  c.volume  = constrain(vol, 10, 100);
   return c;
 }

@@ -172,12 +172,14 @@ class DataCharCallbacks : public BLECharacteristicCallbacks {
         buzzerTestDirty = true;
         portEXIT_CRITICAL(&dataMux);
       } else {
-        char fM[4], fNav[4], fNotif[4], fBat[4], fSys[4];
+        // S|master|maps|notif|bat|sys[|volume]
+        char fM[4], fNav[4], fNotif[4], fBat[4], fSys[4], fVol[8];
         extractField(buf, 1, fM, sizeof(fM));
         extractField(buf, 2, fNav, sizeof(fNav));
         extractField(buf, 3, fNotif, sizeof(fNotif));
         extractField(buf, 4, fBat, sizeof(fBat));
         extractField(buf, 5, fSys, sizeof(fSys));
+        extractField(buf, 6, fVol, sizeof(fVol));
 
         portENTER_CRITICAL(&dataMux);
         sharedBuzzer.master  = (atoi(fM) == 1);
@@ -185,10 +187,13 @@ class DataCharCallbacks : public BLECharacteristicCallbacks {
         sharedBuzzer.notif   = (atoi(fNotif) == 1);
         sharedBuzzer.battery = (atoi(fBat) == 1);
         sharedBuzzer.system  = (atoi(fSys) == 1);
+        if (fVol[0] != '\0') {
+          sharedBuzzer.volume = constrain(atoi(fVol), 10, 100);
+        }
         buzzerCfgDirty = true;
         portEXIT_CRITICAL(&dataMux);
-        Serial.printf("[BUZZER] Config -> M:%d Nav:%d Notif:%d Bat:%d Sys:%d\n",
-                      atoi(fM), atoi(fNav), atoi(fNotif), atoi(fBat), atoi(fSys));
+        Serial.printf("[BUZZER] Config -> M:%d Nav:%d Notif:%d Bat:%d Sys:%d Vol:%d%%\n",
+                      atoi(fM), atoi(fNav), atoi(fNotif), atoi(fBat), atoi(fSys), sharedBuzzer.volume);
       }
     }
   }

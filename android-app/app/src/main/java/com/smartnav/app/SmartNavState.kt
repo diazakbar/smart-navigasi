@@ -46,7 +46,8 @@ data class BuzzerSettings(
     val maps: Boolean = true,
     val notif: Boolean = true,
     val battery: Boolean = true,
-    val system: Boolean = true
+    val system: Boolean = true,
+    val volume: Int = 100
 )
 
 object SmartNavState {

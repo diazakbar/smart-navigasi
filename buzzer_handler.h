@@ -19,16 +19,17 @@
 #include "config.h"
 #include "types.h"
 
-// Nada musikal (Hz) — dipilih di rentang 780..2100 Hz agar jernih & adem di buzzer kecil
+// Nada musikal (Hz) — dituning di rentang resonansi buzzer 12mm (1568..3136 Hz)
+// agar melodi harmonis sekaligus jauh lebih lantang dibanding oktaf rendah
 #define BZ_NOTE_REST 0
-#define BZ_NOTE_G5   784
-#define BZ_NOTE_A5   880
-#define BZ_NOTE_C6   1047
-#define BZ_NOTE_D6   1175
-#define BZ_NOTE_E6   1319
-#define BZ_NOTE_G6   1568
-#define BZ_NOTE_A6   1760
-#define BZ_NOTE_C7   2093
+#define BZ_NOTE_G5   1568  // G6
+#define BZ_NOTE_A5   1760  // A6
+#define BZ_NOTE_C6   2093  // C7 (puncak resonansi ~2.1 kHz)
+#define BZ_NOTE_D6   2349  // D7 (puncak resonansi ~2.4 kHz)
+#define BZ_NOTE_E6   2637  // E7
+#define BZ_NOTE_G6   2794  // F7 / harmonis tinggi
+#define BZ_NOTE_A6   3136  // G7
+#define BZ_NOTE_C7   3136  // G7 (nyaring & tidak terlalu melengking)
 
 enum BuzzerPattern {
   BZ_NONE,
@@ -64,7 +65,17 @@ static bool batLowWarned = false;
 
 static inline void buzzerOutputTone(uint16_t freq) {
 #if BUZZER_IS_PASSIVE
-  ledcWriteTone(BUZZER_PIN, freq);
+  if (freq == 0) {
+    ledcWrite(BUZZER_PIN, 0);
+  } else {
+    int vol = constrain(uiBuzzer.volume, 10, 100);
+    // Kurva kuadratik halus: 10% -> duty 2 (pelan), 100% -> duty 128 (50% = maks akustik PWM)
+    uint32_t duty = (uint32_t)((vol * vol * 128UL) / 10000UL);
+    if (duty < 2) duty = 2;
+    if (duty > 128) duty = 128;
+    ledcChangeFrequency(BUZZER_PIN, freq, 8);
+    ledcWrite(BUZZER_PIN, duty);
+  }
 #else
   bool on = (freq > 0);
   #if BUZZER_ACTIVE_HIGH
@@ -123,7 +134,7 @@ static void playBuzzer(BuzzerPattern pat) {
     case BZ_TOUCH:
       if (!uiBuzzer.system) return;
       {
-        const BuzzerNote n[] = {{1850, 38}};
+        const BuzzerNote n[] = {{2350, 45}};
         startBuzzerNotes(n, 1);
       }
       break;

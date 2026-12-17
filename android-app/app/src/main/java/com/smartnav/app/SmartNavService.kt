@@ -143,7 +143,8 @@ class SmartNavService : Service(), LocationListener {
                 maps = prefs.getBoolean("bz_maps", true),
                 notif = prefs.getBoolean("bz_notif", true),
                 battery = prefs.getBoolean("bz_battery", true),
-                system = prefs.getBoolean("bz_system", true)
+                system = prefs.getBoolean("bz_system", true),
+                volume = prefs.getInt("bz_vol", 100).coerceIn(10, 100)
             )
         )
     }
@@ -715,7 +716,8 @@ class SmartNavService : Service(), LocationListener {
             maps = bz.maps,
             notif = bz.notif,
             battery = bz.battery,
-            system = bz.system
+            system = bz.system,
+            volume = bz.volume
         )
         enqueueWrite(dc, packet)
     }

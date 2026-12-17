@@ -53,6 +53,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var switchBuzzerMaster: SwitchMaterial
     private lateinit var layoutBuzzerCategories: LinearLayout
+    private lateinit var tvBuzzerVolume: TextView
+    private lateinit var seekBuzzerVolume: SeekBar
     private lateinit var switchBuzzerMaps: SwitchMaterial
     private lateinit var switchBuzzerNotif: SwitchMaterial
     private lateinit var switchBuzzerBattery: SwitchMaterial
@@ -60,7 +62,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTestBuzzer: MaterialButton
 
     private var lastBrightnessPushMs = 0L
+    private var lastBuzzerVolPushMs = 0L
     private var isDraggingBrightness = false
+    private var isDraggingBuzzerVol = false
     private var isUpdatingBuzzerUi = false
 
     private val stateListener: () -> Unit = {
@@ -120,6 +124,8 @@ class MainActivity : AppCompatActivity() {
 
         switchBuzzerMaster = findViewById(R.id.switchBuzzerMaster)
         layoutBuzzerCategories = findViewById(R.id.layoutBuzzerCategories)
+        tvBuzzerVolume = findViewById(R.id.tvBuzzerVolume)
+        seekBuzzerVolume = findViewById(R.id.seekBuzzerVolume)
         switchBuzzerMaps = findViewById(R.id.switchBuzzerMaps)
         switchBuzzerNotif = findViewById(R.id.switchBuzzerNotif)
         switchBuzzerBattery = findViewById(R.id.switchBuzzerBattery)
@@ -136,7 +142,8 @@ class MainActivity : AppCompatActivity() {
             maps = prefs.getBoolean("bz_maps", true),
             notif = prefs.getBoolean("bz_notif", true),
             battery = prefs.getBoolean("bz_battery", true),
-            system = prefs.getBoolean("bz_system", true)
+            system = prefs.getBoolean("bz_system", true),
+            volume = prefs.getInt("bz_vol", 100).coerceIn(10, 100)
         )
 
         SmartNavState.updateBrightness(savedBrightness)
@@ -215,6 +222,26 @@ class MainActivity : AppCompatActivity() {
         switchBuzzerNotif.setOnCheckedChangeListener(buzzerToggleListener)
         switchBuzzerBattery.setOnCheckedChangeListener(buzzerToggleListener)
         switchBuzzerSystem.setOnCheckedChangeListener(buzzerToggleListener)
+
+        seekBuzzerVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val vol = (progress + 10).coerceIn(10, 100)
+                tvBuzzerVolume.text = "$vol%"
+                if (fromUser) {
+                    saveAndPushBuzzerSettings(volOverride = vol, immediate = false)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isDraggingBuzzerVol = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isDraggingBuzzerVol = false
+                val vol = ((seekBar?.progress ?: 90) + 10).coerceIn(10, 100)
+                saveAndPushBuzzerSettings(volOverride = vol, immediate = true)
+            }
+        })
 
         btnTestBuzzer.setOnClickListener {
             if (!SmartNavState.buzzerSettings.master) {
@@ -349,13 +376,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveAndPushBuzzerSettings() {
+    private fun saveAndPushBuzzerSettings(volOverride: Int? = null, immediate: Boolean = true) {
+        val vol = (volOverride ?: (seekBuzzerVolume.progress + 10)).coerceIn(10, 100)
         val updated = BuzzerSettings(
             master = switchBuzzerMaster.isChecked,
             maps = switchBuzzerMaps.isChecked,
             notif = switchBuzzerNotif.isChecked,
             battery = switchBuzzerBattery.isChecked,
-            system = switchBuzzerSystem.isChecked
+            system = switchBuzzerSystem.isChecked,
+            volume = vol
         )
         getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
             .edit()
@@ -364,11 +393,14 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("bz_notif", updated.notif)
             .putBoolean("bz_battery", updated.battery)
             .putBoolean("bz_system", updated.system)
+            .putInt("bz_vol", updated.volume)
             .apply()
 
         SmartNavState.updateBuzzerSettings(updated)
 
-        if (SmartNavState.isServiceRunning) {
+        val now = System.currentTimeMillis()
+        if (SmartNavState.isServiceRunning && (immediate || now - lastBuzzerVolPushMs >= 100L)) {
+            lastBuzzerVolPushMs = now
             val intent = Intent(this, SmartNavService::class.java).apply {
                 action = SmartNavService.ACTION_SET_BUZZER
             }
@@ -518,6 +550,12 @@ class MainActivity : AppCompatActivity() {
         isUpdatingBuzzerUi = false
 
         val subEnabled = bz.master
+        if (!isDraggingBuzzerVol) {
+            val v = bz.volume.coerceIn(10, 100)
+            seekBuzzerVolume.progress = v - 10
+            tvBuzzerVolume.text = "$v%"
+        }
+        seekBuzzerVolume.isEnabled = subEnabled
         switchBuzzerMaps.isEnabled = subEnabled
         switchBuzzerNotif.isEnabled = subEnabled
         switchBuzzerBattery.isEnabled = subEnabled
