@@ -63,7 +63,7 @@ class DataCharCallbacks : public BLECharacteristicCallbacks {
     uint8_t* raw = pCharacteristic->getData();
     if (raw == nullptr || len < 2) return;
 
-    char buf[220];
+    char buf[240];
     size_t copyLen = (len < sizeof(buf) - 1) ? len : (sizeof(buf) - 1);
     memcpy(buf, raw, copyLen);
     buf[copyLen] = '\0';
@@ -150,7 +150,7 @@ class DataCharCallbacks : public BLECharacteristicCallbacks {
 
     } else if (buf[0] == 'A' && buf[1] == '|') {
       // A|kind(C/W)|sender|message
-      char fKind[4], fSender[32], fMsg[68];
+      char fKind[4], fSender[36], fMsg[140];
       extractField(buf, 1, fKind, sizeof(fKind));
       extractField(buf, 2, fSender, sizeof(fSender));
       extractField(buf, 3, fMsg, sizeof(fMsg));

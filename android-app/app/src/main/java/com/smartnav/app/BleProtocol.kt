@@ -82,7 +82,7 @@ object BleProtocol {
      */
     fun buildAlertPacket(kind: String, sender: String, message: String): ByteArray {
         val k = if (kind == "C") "C" else "W"
-        val payload = "A|$k|${sanitize(sender, 28)}|${sanitize(message, 64)}"
+        val payload = "A|$k|${sanitize(sender, 32)}|${sanitize(message, 130)}"
         return payload.toByteArray(Charsets.UTF_8)
     }
 

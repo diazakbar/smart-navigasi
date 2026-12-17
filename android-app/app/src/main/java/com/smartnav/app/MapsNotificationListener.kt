@@ -258,7 +258,9 @@ class MapsNotificationListener : NotificationListenerService() {
 
         val extras = sbn.notification?.extras ?: return
         val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val msg = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val rawBig = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val msg = if (rawBig.isNotEmpty()) rawBig else rawText
         if (sender.isEmpty()) return
 
         // Abaikan pesan sistem WA yang bukan chat

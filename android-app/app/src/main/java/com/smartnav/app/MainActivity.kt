@@ -334,7 +334,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendTestWhatsAppPopup() {
-        SmartNavState.postAlert("W", "Budi", "Hati-hati di jalan bro! Gas tipis2")
+        SmartNavState.postAlert(
+            "W",
+            "Budi",
+            "Hati-hati di jalan bro! Kalau sempat mampir beli kopi sama gorengan dulu ya, aku tunggu di rumah"
+        )
         if (SmartNavState.isServiceRunning) {
             val intent = Intent(this, SmartNavService::class.java).apply {
                 action = SmartNavService.ACTION_PUSH_ALERT

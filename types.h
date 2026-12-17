@@ -35,8 +35,8 @@ struct MediaState {
 
 struct AlertState {
   char kind;       // 'C' = Telepon, 'W' = WhatsApp
-  char sender[32];
-  char message[68];
+  char sender[36];
+  char message[140];
 };
 
 struct BuzzerConfig {
@@ -117,6 +117,8 @@ BuzzerConfig uiBuzzer = {true, true, true, true, true};
 uint8_t uiIconBuf[ICON_BYTES];
 
 bool popupActive = false;
+unsigned long popupStartMs = 0;
+unsigned long popupDurationMs = POPUP_DURATION_MS;
 unsigned long popupExpireMs = 0;
 
 // ===================== HELPER UMUM =====================

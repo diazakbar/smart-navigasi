@@ -159,25 +159,35 @@ void loop() {
     uiForceFull = true;
   }
 
-  // 2b. Sensor Touch TTP223: Double-tap untuk ganti mode standby (hanya saat tidak navigasi/popup)
-  if (pollTouchDoubleTap() && !popupActive && !uiNavMode) {
-    int nextMode = (uiStandbyMode + 1) % 3;
-    uiStandbyMode = nextMode;
-    portENTER_CRITICAL(&dataMux);
-    sharedStandbyMode = nextMode;
-    portEXIT_CRITICAL(&dataMux);
-    prefs.putInt("mode", uiStandbyMode);
-    lastDrawnMochiMood = MOCHI_NONE;
-    uiForceFull = true;
-    notifyBleStandbyMode(uiStandbyMode);
-    playBuzzer(BZ_TOUCH);
-    Serial.printf("[TOUCH] Double-tap! Mode Standby -> %d\n", uiStandbyMode);
+  // 2b. Sensor Touch TTP223: Double-tap ganti mode standby, atau tutup cepat popup notifikasi
+  bool touchDoubleTapped = pollTouchDoubleTap();
+  if (touchDoubleTapped) {
+    if (popupActive) {
+      popupActive = false;
+      lastDrawnMochiMood = MOCHI_NONE;
+      uiForceFull = true;
+      playBuzzer(BZ_TOUCH);
+    } else if (!uiNavMode) {
+      int nextMode = (uiStandbyMode + 1) % 3;
+      uiStandbyMode = nextMode;
+      portENTER_CRITICAL(&dataMux);
+      sharedStandbyMode = nextMode;
+      portEXIT_CRITICAL(&dataMux);
+      prefs.putInt("mode", uiStandbyMode);
+      lastDrawnMochiMood = MOCHI_NONE;
+      uiForceFull = true;
+      notifyBleStandbyMode(uiStandbyMode);
+      playBuzzer(BZ_TOUCH);
+      Serial.printf("[TOUCH] Double-tap! Mode Standby -> %d\n", uiStandbyMode);
+    }
   }
 
   // 3. Tampilkan popup notifikasi baru (Telepon / WhatsApp)
   if (localAlertDirty) {
     popupActive = true;
-    popupExpireMs = millis() + POPUP_DURATION_MS;
+    popupStartMs = millis();
+    popupDurationMs = prepareAlertPopup(localAlert);
+    popupExpireMs = popupStartMs + popupDurationMs;
     playBuzzer((localAlert.kind == 'C') ? BZ_CALL : BZ_WA);
     drawStatusBar(localConnected, localTel);
     drawAlertPopup(localAlert);
@@ -185,18 +195,20 @@ void loop() {
     return;
   }
 
-  // 4. Tahan layar popup selama 5 detik
+  // 4. Tahan layar popup dengan progress bar halus & auto-page pesan panjang
   if (popupActive) {
-    if (millis() >= popupExpireMs) {
+    unsigned long now = millis();
+    if (now >= popupExpireMs) {
       popupActive = false;
       lastDrawnMochiMood = MOCHI_NONE;
       uiForceFull = true;
     } else {
+      updateAlertPopupLive(now - popupStartMs, popupDurationMs);
       if (strcmp(localTel.timeStr, uiTel.timeStr) != 0 || localTel.battery != uiTel.battery) {
         drawStatusBar(localConnected, localTel);
         uiTel = localTel;
       }
-      delay(30);
+      delay(25);
       return;
     }
   }
