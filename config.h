@@ -62,7 +62,7 @@
 
 // Kecepatan SPI layar (animasi Mochi lebih smooth jika tinggi).
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
-  #define TFT_SPI_HZ   16000000
+  #define TFT_SPI_HZ   12000000
 #else
   #define TFT_SPI_HZ   27000000
 #endif

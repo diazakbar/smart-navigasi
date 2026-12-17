@@ -50,8 +50,20 @@ class FastST7735 : public Adafruit_GFX {
 
     sendCmd(0x01); delay(150);                  // SWRESET
     sendCmd(0x11); delay(250);                  // SLPOUT
-    sendCmd(0x3A); sendData(0x05); delay(10);   // COLMOD: 16-bit RGB565
+    // Init register power & framerate ST7735S (penting untuk modul 1.77" PCB biru)
+    sendCmd(0xB1); sendData(0x01); sendData(0x2C); sendData(0x2D);
+    sendCmd(0xB2); sendData(0x01); sendData(0x2C); sendData(0x2D);
+    sendCmd(0xB3); sendData(0x01); sendData(0x2C); sendData(0x2D);
+                   sendData(0x01); sendData(0x2C); sendData(0x2D);
+    sendCmd(0xB4); sendData(0x07);
+    sendCmd(0xC0); sendData(0xA2); sendData(0x02); sendData(0x84);
+    sendCmd(0xC1); sendData(0xC5);
+    sendCmd(0xC2); sendData(0x0A); sendData(0x00);
+    sendCmd(0xC3); sendData(0x8A); sendData(0x2A);
+    sendCmd(0xC4); sendData(0x8A); sendData(0xEE);
+    sendCmd(0xC5); sendData(0x0E);
     sendCmd(0x20); delay(10);                   // INVOFF
+    sendCmd(0x3A); sendData(0x05); delay(10);   // COLMOD: 16-bit RGB565
     sendCmd(0x13); delay(10);                   // NORON
     sendCmd(0x29); delay(100);                  // DISPON
     setRotation(0);
