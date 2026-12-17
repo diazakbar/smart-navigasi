@@ -18,7 +18,7 @@
   // Sensor Touch TTP223 (3 pin: VCC->3.3, GND->G, I/O->20) — bebas strapping pin
   #define TOUCH_PIN    20
 
-  // Buzzer Aktif (2-pin: + -> 21, - -> G | modul 3-pin: VCC->3.3, GND->G, I/O->21)
+  // Buzzer Pasif 2-pin: GPIO 21 -> Resistor 100 Ohm -> kaki (+) | kaki (-) -> G
   #define BUZZER_PIN   21
 #else
   // Default: ESP32 DevKit V1 -> 1.8" TFT SPI 128x160 (ST7735)
@@ -36,13 +36,15 @@
   // Sensor Touch TTP223 (3 pin: VCC->3V3, GND->GND, I/O->27)
   #define TOUCH_PIN    27
 
-  // Buzzer Aktif (GPIO 32)
+  // Buzzer Pasif 2-pin: GPIO 32 -> Resistor 100 Ohm -> kaki (+) | kaki (-) -> GND
   #define BUZZER_PIN   32
 #endif
 
-// ===================== KONFIGURASI BUZZER AKTIF =====================
-// 1 = buzzer aktif 2-pin / modul active-HIGH (default)
-// 0 = ubah ke 0 jika modul buzzer 3-pin kamu bunyi terus saat diam (tipe active-LOW)
+// ===================== KONFIGURASI BUZZER =====================
+// 1 = Buzzer PASIF (melodi/nada PWM lembut via LEDC — direkomendasikan)
+// 0 = Buzzer AKTIF (hanya bip ON/OFF)
+#define BUZZER_IS_PASSIVE     1
+// Hanya dipakai jika BUZZER_IS_PASSIVE = 0 (1 = active-HIGH, 0 = active-LOW)
 #define BUZZER_ACTIVE_HIGH    1
 #define BATTERY_LOW_THRESHOLD 15   // Peringatan baterai HP lemah (<= 15%)
 

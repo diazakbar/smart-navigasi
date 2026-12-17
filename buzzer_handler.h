@@ -1,14 +1,15 @@
 #pragma once
 
 /*
- * Handler Buzzer Aktif (Non-Blocking)
+ * Handler Buzzer Pasif (Melodi Chime Non-Blocking via LEDC PWM)
+ * (Juga tetap mendukung Buzzer Aktif jika BUZZER_IS_PASSIVE = 0 di config.h)
  *
- * Menggunakan pola ritme bip berbasis millis() (tanpa delay) sehingga
- * animasi Mochi 35 FPS, sensor touch, dan BLE tetap lancar saat buzzer berbunyi.
+ * Menggunakan antrean nada berbasis millis() tanpa delay(), sehingga animasi
+ * Mochi 35 FPS, sensor touch, MPU6050, dan BLE tetap lancar saat melodi berbunyi.
  *
- * Mendukung 2 jenis hardware:
- * - BUZZER_ACTIVE_HIGH = 1 : Buzzer aktif 2-pin atau modul active-HIGH (default)
- * - BUZZER_ACTIVE_HIGH = 0 : Modul buzzer aktif 3-pin tipe active-LOW
+ * Wiring Buzzer Pasif 2-pin (ESP32-C3 SuperMini):
+ *   GPIO 21 -> Resistor 100 Ohm -> kaki (+) buzzer pasif
+ *   kaki (-) buzzer pasif -> GND (G)
  */
 
 #include <Arduino.h>
@@ -18,43 +19,59 @@
 #include "config.h"
 #include "types.h"
 
+// Nada musikal (Hz) — dipilih di rentang 780..2100 Hz agar jernih & adem di buzzer kecil
+#define BZ_NOTE_REST 0
+#define BZ_NOTE_G5   784
+#define BZ_NOTE_A5   880
+#define BZ_NOTE_C6   1047
+#define BZ_NOTE_D6   1175
+#define BZ_NOTE_E6   1319
+#define BZ_NOTE_G6   1568
+#define BZ_NOTE_A6   1760
+#define BZ_NOTE_C7   2093
+
 enum BuzzerPattern {
   BZ_NONE,
-  BZ_BOOT,      // 2x bip pendek
-  BZ_TOUCH,     // 1x tik singkat (double-tap berhasil)
-  BZ_BLE_CONN,  // 2x bip cepat (HP terhubung)
-  BZ_BLE_DISC,  // 1x bip panjang (HP terputus)
-  BZ_NAV_SOON,  // 2x bip sedang (belokan <= 150 m)
-  BZ_NAV_NOW,   // 3x bip cepat (belokan <= 40 m)
-  BZ_CALL,      // 4x bip dering telepon
-  BZ_WA,        // 2x bip singkat WhatsApp
-  BZ_BAT_LOW,   // 3x bip lambat baterai HP lemah (<= 15%)
-  BZ_TEST       // 2x bip tegas tes dari APK
+  BZ_BOOT,      // Melodi startup naik ceria (C6 -> E6 -> G6 -> C7)
+  BZ_TOUCH,     // 1x tik lembut (konfirmasi double-tap)
+  BZ_BLE_CONN,  // Chime naik hangat (G5 -> C6 -> E6)
+  BZ_BLE_DISC,  // Chime turun lembut (E6 -> C6)
+  BZ_NAV_SOON,  // Ding-dong siap belok <= 150 m (A5 -> D6)
+  BZ_NAV_NOW,   // 3 nada tegas belok <= 40 m (E6 -> E6 -> A6)
+  BZ_CALL,      // Dering telepon modern (E6-G6 berulang)
+  BZ_WA,        // Chime pesan WhatsApp (D6 -> A6)
+  BZ_BAT_LOW,   // 3 nada turun baterai HP lemah <= 15% (G6 -> E6 -> C6)
+  BZ_TEST       // Chime tes dari APK (C6 -> G6 -> C7)
 };
 
-struct BuzzerStep {
+struct BuzzerNote {
+  uint16_t freq;  // 0 = diam/jeda
   uint16_t ms;
-  bool on;
 };
 
-#define BZ_MAX_STEPS 8
-static BuzzerStep bzQueue[BZ_MAX_STEPS];
+#define BZ_MAX_STEPS 12
+static BuzzerNote bzQueue[BZ_MAX_STEPS];
 static uint8_t bzCount = 0;
 static uint8_t bzIdx = 0;
 static unsigned long bzStepEndMs = 0;
 static bool bzActive = false;
 
 // State anti-spam navigasi Maps & baterai lemah
-static uint8_t navBeepStage = 0;  // 0 = jauh, 1 = sudah bip <=150m, 2 = sudah bip <=40m
+static uint8_t navBeepStage = 0;  // 0 = jauh, 1 = sudah bunyi <=150m, 2 = sudah bunyi <=40m
 static int navLastDistM = -1;
 static char navLastStreet[48] = "";
 static bool batLowWarned = false;
 
-static inline void buzzerPinWrite(bool on) {
-#if BUZZER_ACTIVE_HIGH
-  digitalWrite(BUZZER_PIN, on ? HIGH : LOW);
+static inline void buzzerOutputTone(uint16_t freq) {
+#if BUZZER_IS_PASSIVE
+  ledcWriteTone(BUZZER_PIN, freq);
 #else
-  digitalWrite(BUZZER_PIN, on ? LOW : HIGH);
+  bool on = (freq > 0);
+  #if BUZZER_ACTIVE_HIGH
+    digitalWrite(BUZZER_PIN, on ? HIGH : LOW);
+  #else
+    digitalWrite(BUZZER_PIN, on ? LOW : HIGH);
+  #endif
 #endif
 }
 
@@ -62,24 +79,30 @@ static void stopBuzzer() {
   bzActive = false;
   bzCount = 0;
   bzIdx = 0;
-  buzzerPinWrite(false);
+  buzzerOutputTone(0);
 }
 
 static void initBuzzer() {
+#if BUZZER_IS_PASSIVE
+  // Frekuensi awal 2000 Hz berbeda dari analogWrite TFT_BL (1000 Hz) agar timer LEDC terpisah
+  ledcAttach(BUZZER_PIN, 2000, 8);
+  ledcWriteTone(BUZZER_PIN, 0);
+#else
   pinMode(BUZZER_PIN, OUTPUT);
+#endif
   stopBuzzer();
 }
 
-static void startBuzzerSteps(const BuzzerStep* steps, uint8_t count) {
+static void startBuzzerNotes(const BuzzerNote* notes, uint8_t count) {
   if (count == 0) return;
   if (count > BZ_MAX_STEPS) count = BZ_MAX_STEPS;
   for (uint8_t i = 0; i < count; i++) {
-    bzQueue[i] = steps[i];
+    bzQueue[i] = notes[i];
   }
   bzCount = count;
   bzIdx = 0;
   bzActive = true;
-  buzzerPinWrite(bzQueue[0].on);
+  buzzerOutputTone(bzQueue[0].freq);
   bzStepEndMs = millis() + bzQueue[0].ms;
 }
 
@@ -90,82 +113,103 @@ static void playBuzzer(BuzzerPattern pat) {
     case BZ_BOOT:
       if (!uiBuzzer.system) return;
       {
-        const BuzzerStep s[] = {{55, true}, {55, false}, {55, true}};
-        startBuzzerSteps(s, 3);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_C6, 70}, {BZ_NOTE_E6, 70}, {BZ_NOTE_G6, 70}, {BZ_NOTE_C7, 130}
+        };
+        startBuzzerNotes(n, 4);
       }
       break;
 
     case BZ_TOUCH:
       if (!uiBuzzer.system) return;
       {
-        const BuzzerStep s[] = {{40, true}};
-        startBuzzerSteps(s, 1);
+        const BuzzerNote n[] = {{1850, 38}};
+        startBuzzerNotes(n, 1);
       }
       break;
 
     case BZ_BLE_CONN:
       if (!uiBuzzer.system) return;
       {
-        const BuzzerStep s[] = {{50, true}, {50, false}, {80, true}};
-        startBuzzerSteps(s, 3);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_G5, 60}, {BZ_NOTE_C6, 60}, {BZ_NOTE_E6, 105}
+        };
+        startBuzzerNotes(n, 3);
       }
       break;
 
     case BZ_BLE_DISC:
       if (!uiBuzzer.system) return;
       {
-        const BuzzerStep s[] = {{200, true}};
-        startBuzzerSteps(s, 1);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_E6, 90}, {BZ_NOTE_REST, 35}, {BZ_NOTE_C6, 150}
+        };
+        startBuzzerNotes(n, 3);
       }
       break;
 
     case BZ_NAV_SOON:
       if (!uiBuzzer.maps) return;
       {
-        const BuzzerStep s[] = {{90, true}, {80, false}, {90, true}};
-        startBuzzerSteps(s, 3);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_A5, 85}, {BZ_NOTE_REST, 40}, {BZ_NOTE_D6, 115}
+        };
+        startBuzzerNotes(n, 3);
       }
       break;
 
     case BZ_NAV_NOW:
       if (!uiBuzzer.maps) return;
       {
-        const BuzzerStep s[] = {{70, true}, {55, false}, {70, true}, {55, false}, {110, true}};
-        startBuzzerSteps(s, 5);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_E6, 65}, {BZ_NOTE_REST, 45},
+          {BZ_NOTE_E6, 65}, {BZ_NOTE_REST, 45},
+          {BZ_NOTE_A6, 135}
+        };
+        startBuzzerNotes(n, 5);
       }
       break;
 
     case BZ_CALL:
       if (!uiBuzzer.notif) return;
       {
-        const BuzzerStep s[] = {
-          {160, true}, {90, false}, {160, true}, {240, false},
-          {160, true}, {90, false}, {160, true}
+        const BuzzerNote n[] = {
+          {BZ_NOTE_E6, 105}, {BZ_NOTE_G6, 105}, {BZ_NOTE_REST, 170},
+          {BZ_NOTE_E6, 105}, {BZ_NOTE_G6, 105}, {BZ_NOTE_REST, 170},
+          {BZ_NOTE_E6, 105}, {BZ_NOTE_G6, 105}
         };
-        startBuzzerSteps(s, 7);
+        startBuzzerNotes(n, 8);
       }
       break;
 
     case BZ_WA:
       if (!uiBuzzer.notif) return;
       {
-        const BuzzerStep s[] = {{65, true}, {65, false}, {65, true}};
-        startBuzzerSteps(s, 3);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_D6, 65}, {BZ_NOTE_REST, 35}, {BZ_NOTE_A6, 100}
+        };
+        startBuzzerNotes(n, 3);
       }
       break;
 
     case BZ_BAT_LOW:
       if (!uiBuzzer.battery) return;
       {
-        const BuzzerStep s[] = {{180, true}, {140, false}, {180, true}, {140, false}, {260, true}};
-        startBuzzerSteps(s, 5);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_G6, 125}, {BZ_NOTE_REST, 45},
+          {BZ_NOTE_E6, 125}, {BZ_NOTE_REST, 45},
+          {BZ_NOTE_C6, 220}
+        };
+        startBuzzerNotes(n, 5);
       }
       break;
 
     case BZ_TEST:
       {
-        const BuzzerStep s[] = {{100, true}, {80, false}, {120, true}};
-        startBuzzerSteps(s, 3);
+        const BuzzerNote n[] = {
+          {BZ_NOTE_C6, 75}, {BZ_NOTE_G6, 75}, {BZ_NOTE_C7, 130}
+        };
+        startBuzzerNotes(n, 3);
       }
       break;
 
@@ -174,7 +218,7 @@ static void playBuzzer(BuzzerPattern pat) {
   }
 }
 
-// Wajib dipanggil setiap iterasi loop() agar buzzer non-blocking tidak pernah macet menyala
+// Wajib dipanggil setiap iterasi loop() agar melodi non-blocking berjalan mulus
 static void pollBuzzer() {
   if (!bzActive) return;
   if (!uiBuzzer.master) {
@@ -187,7 +231,7 @@ static void pollBuzzer() {
     if (bzIdx >= bzCount) {
       stopBuzzer();
     } else {
-      buzzerPinWrite(bzQueue[bzIdx].on);
+      buzzerOutputTone(bzQueue[bzIdx].freq);
       bzStepEndMs = now + bzQueue[bzIdx].ms;
     }
   }
@@ -198,7 +242,6 @@ static void pollBuzzer() {
 static int parseDistanceMeters(const char* src) {
   if (src == nullptr || src[0] == '\0') return -1;
 
-  // Cari angka pertama
   const char* p = src;
   while (*p && !isdigit((unsigned char)*p)) p++;
   if (!*p) return -1;
@@ -213,7 +256,6 @@ static int parseDistanceMeters(const char* src) {
   float val = atof(numBuf);
   if (val <= 0.0f) return -1;
 
-  // Lewati spasi untuk membaca satuan
   while (*p == ' ') p++;
   char u0 = (char)tolower((unsigned char)p[0]);
   char u1 = (u0 != '\0') ? (char)tolower((unsigned char)p[1]) : '\0';
@@ -238,7 +280,6 @@ static void handleNavBuzzer(bool connected, const NavState& nav) {
   int distM = parseDistanceMeters(nav.turnDistance);
   if (distM < 0) return;
 
-  // Reset tahap peringatan jika nama jalan berubah atau jarak melompat jauh naik (belokan baru)
   bool streetChanged = (strncmp(nav.street, navLastStreet, sizeof(navLastStreet) - 1) != 0);
   bool jumpedFarther = (navLastDistM >= 0 && distM > navLastDistM + 80);
   if (streetChanged || jumpedFarther) {
