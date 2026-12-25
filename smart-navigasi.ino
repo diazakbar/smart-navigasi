@@ -257,11 +257,7 @@ void loop() {
   if (!uiNavMode && uiStandbyMode == MODE_MOCHI && !uiForceFull) {
     updateMochiAnimation(localConnected, localTel.speedKmh, localMedia.playing);
     int leanNow = (int)roundf(mpuSmoothLean);
-    bool wasLeaning = abs(lastDisplayedLean) >= 8;
-    bool isLeaning = abs(leanNow) >= 8;
-    if (mpuAvailable && (wasLeaning != isLeaning || (isLeaning && abs(leanNow - lastDisplayedLean) >= 2))) {
-      leanFooterDirty = true;
-    }
+    leanFooterDirty = updateMochiFooterLeanState(leanNow);
   }
 
   bool hasAnyUpdate = uiForceFull || localConnDirty || localTelDirty ||
@@ -317,6 +313,7 @@ void loop() {
       }
     }
   } else if (uiStandbyMode == MODE_CLOCK) {
+    bool showingMusicCard = localConnected && localMedia.playing && strlen(localMedia.title) > 0;
     if (uiForceFull) {
       tft.fillRect(0, 18, 160, 110, COLOR_BG);
       drawStandbyClock(localTel);
@@ -326,19 +323,20 @@ void loop() {
           strcmp(localTel.dateStr, uiTel.dateStr) != 0) {
         drawStandbyClock(localTel);
       }
-      if (mediaChanged || localTel.speedKmh != uiTel.speedKmh ||
-          strcmp(localTel.dateStr, uiTel.dateStr) != 0) {
+      if (mediaChanged || (!showingMusicCard &&
+          (localTel.speedKmh != uiTel.speedKmh || strcmp(localTel.dateStr, uiTel.dateStr) != 0))) {
         drawBottomMediaOrStatusCard(localConnected, localTel, localMedia, true);
       }
     }
   } else {
+    bool showingMusicCard = localConnected && localMedia.playing && strlen(localMedia.title) > 0;
     if (uiForceFull) {
       tft.fillRect(0, 18, 160, 110, COLOR_BG);
       drawStandbySpeed(localTel.speedKmh);
       drawBottomMediaOrStatusCard(localConnected, localTel, localMedia, false);
     } else {
       if (localTel.speedKmh != uiTel.speedKmh) drawStandbySpeed(localTel.speedKmh);
-      if (mediaChanged || strcmp(localTel.dateStr, uiTel.dateStr) != 0) {
+      if (mediaChanged || (!showingMusicCard && strcmp(localTel.dateStr, uiTel.dateStr) != 0)) {
         drawBottomMediaOrStatusCard(localConnected, localTel, localMedia, false);
       }
     }

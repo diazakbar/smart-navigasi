@@ -27,6 +27,10 @@
 #define MOCHI_AREA_Y        18     // Area mata: y=18..97 (footer mulai y=99)
 #define MOCHI_AREA_W        160
 #define MOCHI_AREA_H        80
+#define MOCHI_FOOTER_Y      99     // Area footer: y=99..127 (29 px, pakai buffer mochiCanvas)
+#define MOCHI_FOOTER_H      29
+#define MOCHI_LEAN_ENTER    10     // Mulai tampilkan indikator miring di >= 10 deg
+#define MOCHI_LEAN_EXIT     6      // Kembali lurus baru di <= 6 deg (hysteresis anti-kedip)
 #define MOCHI_FRAME_MS      28     // ~35 FPS (pakai canvas)
 #define MOCHI_FRAME_MS_SLOW 80     // Fallback jika RAM canvas gagal dialokasi
 
@@ -778,53 +782,183 @@ static void updateMochiAnimation(bool connected, int speedKmh, bool musicPlaying
   lastDrawnMochiMood = mochiMood;
 }
 
-// ===================== FOOTER MOCHI =====================
+// ===================== FOOTER MOCHI (DOUBLE-BUFFERED, ANTI-BENTROK) =====================
+static bool mFooterLeaning = false;
+
+static bool updateMochiFooterLeanState(int leanNow) {
+  if (!mpuAvailable) {
+    bool changed = mFooterLeaning;
+    mFooterLeaning = false;
+    return changed;
+  }
+  bool prev = mFooterLeaning;
+  int absLean = abs(leanNow);
+  if (!mFooterLeaning && absLean >= MOCHI_LEAN_ENTER) {
+    mFooterLeaning = true;
+  } else if (mFooterLeaning && absLean <= MOCHI_LEAN_EXIT) {
+    mFooterLeaning = false;
+  }
+  if (prev != mFooterLeaning) return true;
+  if (mFooterLeaning && abs(leanNow - lastDisplayedLean) >= 2) return true;
+  return false;
+}
+
+static void mDrawMiniMusicNote(Adafruit_GFX& g, int x, int y, uint16_t color) {
+  g.fillCircle(x + 2, y + 7, 2, color);
+  g.fillCircle(x + 8, y + 6, 2, color);
+  g.drawFastVLine(x + 4, y + 1, 6, color);
+  g.drawFastVLine(x + 10, y, 6, color);
+  g.drawLine(x + 4, y + 1, x + 10, y, color);
+  g.drawLine(x + 4, y + 2, x + 10, y + 1, color);
+}
+
+static void mDrawSingleLineText(Adafruit_GFX& g, int x, int y, int maxWidthPx,
+                                const String& text, uint16_t color) {
+  int maxChars = maxWidthPx / 6;
+  if (maxChars < 1) return;
+  String out = text;
+  out.trim();
+  if ((int)out.length() > maxChars) {
+    if (maxChars > 3) {
+      out = out.substring(0, maxChars - 3) + "...";
+    } else {
+      out = out.substring(0, maxChars);
+    }
+  }
+  g.setTextColor(color);
+  g.setCursor(x, y);
+  g.print(out);
+}
+
+static int mMeasureLeanLabel(int leanInt) {
+  int degLen = String(abs(leanInt)).length();
+  // "< KIRI XX" + deg(4px)  atau  "KANAN XX" + deg(4px) + " >"
+  int chars = (leanInt < 0) ? (7 + degLen) : (8 + degLen);
+  return chars * 6 + 4;
+}
+
+static void mDrawLeanLabel(Adafruit_GFX& g, int x, int y, int leanInt, uint16_t color) {
+  String degStr = String(abs(leanInt));
+  g.setTextColor(color);
+  g.setCursor(x, y);
+  if (leanInt < 0) {
+    String prefix = "< KIRI " + degStr;
+    g.print(prefix);
+    int dx = x + (int)prefix.length() * 6 + 1;
+    g.drawCircle(dx, y + 1, 1, color);
+  } else {
+    String prefix = "KANAN " + degStr;
+    g.print(prefix);
+    int dx = x + (int)prefix.length() * 6 + 1;
+    g.drawCircle(dx, y + 1, 1, color);
+    g.setCursor(dx + 3, y);
+    g.print(" >");
+  }
+}
+
 static void drawMochiFooter(bool connected, const TelemetryState& tel, const MediaState& media) {
-  tft.fillRect(0, 99, 160, 29, COLOR_BG);
+  if (!mochiInitDone) initMochi();
 
   int leanInt = (int)roundf(mpuSmoothLean);
+  if (!mpuAvailable) {
+    mFooterLeaning = false;
+  } else if (abs(leanInt) >= MOCHI_LEAN_ENTER) {
+    mFooterLeaning = true;
+  } else if (abs(leanInt) <= MOCHI_LEAN_EXIT) {
+    mFooterLeaning = false;
+  }
   lastDisplayedLean = leanInt;
 
-  if (mpuAvailable && abs(leanInt) >= 8) {
-    tft.setFont(NULL);
-    tft.setTextSize(1);
-    String dir = (leanInt < 0) ? "KIRI " : "KANAN ";
-    String info = dir + String(abs(leanInt)) + " deg";
-    if (connected) {
-      info += "  |  " + String(tel.speedKmh) + " km/h";
-    }
-    int ix = (160 - (info.length() * 6)) / 2;
-    if (ix < 4) ix = 4;
-    tft.setTextColor(abs(leanInt) >= 25 ? COLOR_DISTANCE : COLOR_MOCHI_EYE);
-    tft.setCursor(ix, 110);
-    tft.print(info);
-    return;
-  }
-
-  if (connected && media.playing && strlen(media.title) > 0) {
-    tft.fillRoundRect(8, 100, 144, 24, 5, COLOR_CARD_BG);
-    tft.drawRoundRect(8, 100, 144, 24, 5, COLOR_MUSIC);
-    drawMusicNoteIcon(13, 105, COLOR_MUSIC);
-    drawWrappedText(29, 108, 118, 1, String(media.title), COLOR_TEXT_MAIN, 1);
-    return;
-  }
-
-  tft.setFont(NULL);
-  tft.setTextSize(1);
-  if (connected) {
-    String info = String(tel.speedKmh) + " km/h  |  " + String(tel.dateStr);
-    int ix = (160 - (info.length() * 6)) / 2;
-    if (ix < 4) ix = 4;
-    tft.setTextColor(tel.speedKmh >= 60 ? getSpeedColor(tel.speedKmh) : COLOR_TEXT_MUTED);
-    tft.setCursor(ix, 110);
-    tft.print(info);
-  } else if (mpuAvailable) {
-    tft.setTextColor(COLOR_MOCHI_EYE);
-    tft.setCursor(16, 110);
-    tft.print("MPU Aktif | Buka APK");
+  // Pakai 29 baris pertama mochiCanvas sebagai double buffer footer (0 byte RAM tambahan, nol flicker!)
+  Adafruit_GFX* g;
+  int oy;
+  if (mochiCanvas) {
+    g = mochiCanvas;
+    oy = 0;
+    mochiCanvas->fillRect(0, 0, MOCHI_AREA_W, MOCHI_FOOTER_H, COLOR_BG);
   } else {
-    tft.setTextColor(COLOR_TEXT_MUTED);
-    tft.setCursor(26, 110);
-    tft.print("Buka APK SmartNav");
+    g = &tft;
+    oy = MOCHI_FOOTER_Y;
+    tft.fillRect(0, MOCHI_FOOTER_Y, MOCHI_AREA_W, MOCHI_FOOTER_H, COLOR_BG);
+  }
+
+  g->setFont(NULL);
+  g->setTextSize(1);
+  g->setTextWrap(false);
+
+  bool hasMusic = connected && media.playing && strlen(media.title) > 0;
+
+  if (hasMusic) {
+    // --- LAYOUT 2 BARIS: Speed & Kemiringan di atas, Kartu Lagu tetap tenang di bawah ---
+    String spdStr = String(tel.speedKmh) + " km/h";
+    uint16_t spdCol = (tel.speedKmh >= 60) ? getSpeedColor(tel.speedKmh) : COLOR_TEXT_MAIN;
+    g->setTextColor(spdCol);
+    g->setCursor(5, oy + 1);
+    g->print(spdStr);
+
+    if (mpuAvailable && mFooterLeaning) {
+      uint16_t leanCol = (abs(leanInt) >= 25) ? COLOR_DISTANCE : COLOR_MOCHI_EYE;
+      int lw = mMeasureLeanLabel(leanInt);
+      int lx = 155 - lw;
+      if (lx < 58) lx = 58;
+      mDrawLeanLabel(*g, lx, oy + 1, leanInt, leanCol);
+    } else if (strlen(tel.dateStr) > 0) {
+      String dateStr = String(tel.dateStr);
+      int dw = (int)dateStr.length() * 6;
+      int dx = 155 - dw;
+      int minX = 5 + (int)spdStr.length() * 6 + 6;
+      if (dx >= minX) {
+        g->setTextColor(COLOR_TEXT_MUTED);
+        g->setCursor(dx, oy + 1);
+        g->print(dateStr);
+      }
+    }
+
+    // Kartu lagu permanen di baris bawah (y = oy+11..oy+27, tinggi 17px)
+    g->fillRoundRect(4, oy + 11, 152, 17, 4, COLOR_CARD_BG);
+    g->drawRoundRect(4, oy + 11, 152, 17, 4, COLOR_MUSIC);
+    mDrawMiniMusicNote(*g, 9, oy + 14, COLOR_MUSIC);
+    mDrawSingleLineText(*g, 24, oy + 16, 128, String(media.title), COLOR_TEXT_MAIN);
+  } else if (mpuAvailable && mFooterLeaning) {
+    // --- Tidak ada lagu, sedang miring: pill kemiringan kontras tinggi ---
+    uint16_t accent = (abs(leanInt) >= 25) ? COLOR_DISTANCE : COLOR_MOCHI_EYE;
+    g->fillRoundRect(4, oy + 3, 152, 23, 5, COLOR_CARD_BG);
+    g->drawRoundRect(4, oy + 3, 152, 23, 5, accent);
+
+    if (connected) {
+      mDrawLeanLabel(*g, 10, oy + 11, leanInt, accent);
+      String spdStr = String(tel.speedKmh) + " km/h";
+      int sx = 150 - (int)spdStr.length() * 6;
+      g->setTextColor((tel.speedKmh >= 60) ? getSpeedColor(tel.speedKmh) : COLOR_TEXT_MAIN);
+      g->setCursor(sx, oy + 11);
+      g->print(spdStr);
+    } else {
+      int lw = mMeasureLeanLabel(leanInt);
+      int lx = (160 - lw) / 2;
+      if (lx < 8) lx = 8;
+      mDrawLeanLabel(*g, lx, oy + 11, leanInt, accent);
+    }
+  } else {
+    // --- Tidak ada lagu & lurus: status standby bersih ---
+    if (connected) {
+      String info = String(tel.speedKmh) + " km/h  |  " + String(tel.dateStr);
+      int ix = (160 - ((int)info.length() * 6)) / 2;
+      if (ix < 4) ix = 4;
+      g->setTextColor(tel.speedKmh >= 60 ? getSpeedColor(tel.speedKmh) : COLOR_TEXT_MUTED);
+      g->setCursor(ix, oy + 11);
+      g->print(info);
+    } else if (mpuAvailable) {
+      g->setTextColor(COLOR_MOCHI_EYE);
+      g->setCursor(16, oy + 11);
+      g->print("MPU Aktif | Buka APK");
+    } else {
+      g->setTextColor(COLOR_TEXT_MUTED);
+      g->setCursor(26, oy + 11);
+      g->print("Buka APK SmartNav");
+    }
+  }
+
+  if (mochiCanvas) {
+    tft.drawRGBBitmap(0, MOCHI_FOOTER_Y, mochiCanvas->getBuffer(), MOCHI_AREA_W, MOCHI_FOOTER_H);
   }
 }
