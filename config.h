@@ -92,20 +92,20 @@
 
 #define POPUP_DURATION_MS 5000UL
 
-// ===================== PALET WARNA (RGB565) =====================
-#define COLOR_BG          0x0000  // Hitam pekat
-#define COLOR_HEADER_BG   0x10A4  // Biru tua gelap
-#define COLOR_DIVIDER     0x3186  // Abu gelap
-#define COLOR_TEXT_MAIN   0xFFFF  // Putih
-#define COLOR_TEXT_MUTED  0xAD55  // Abu terang
-#define COLOR_ARROW       0x07E0  // Hijau terang
+// ===================== PALET WARNA KONTRAS TINGGI SIANG HARI (RGB565) =====================
+#define COLOR_BG          0x0000  // Hitam pekat (kontras maksimal di matahari)
+#define COLOR_HEADER_BG   0x0842  // Biru malam pekat
+#define COLOR_DIVIDER     0x4A69  // Garis pemisah lebih tegas
+#define COLOR_TEXT_MAIN   0xFFFF  // Putih murni
+#define COLOR_TEXT_MUTED  0xDEDB  // Perak terang (tetap terbaca di siang terik)
+#define COLOR_ARROW       0x07E0  // Hijau neon terang
 #define COLOR_DISTANCE    0xFFE0  // Kuning terang
 #define COLOR_SPEED_LOW   0x07FF  // Cyan (< 70 km/h)
 #define COLOR_SPEED_MED   0xFFE0  // Kuning (70-99 km/h)
 #define COLOR_SPEED_HIGH  0xF800  // Merah (>= 100 km/h)
-#define COLOR_OK          0x05E0  // Hijau status
-#define COLOR_WARN        0xF800  // Merah status
-#define COLOR_CARD_BG     0x18E3  // Abu kebiruan gelap
+#define COLOR_OK          0x07E0  // Hijau terang status
+#define COLOR_WARN        0xF800  // Merah terang status
+#define COLOR_CARD_BG     0x0841  // Hitam kebiruan pekat (anti pudar di siang hari)
 #define COLOR_MUSIC       0x07FF  // Cyan musik
 #define COLOR_MOCHI_EYE   0x07FF  // Cyan terang mata Mochi
 #define COLOR_MOCHI_LOVE  0xF810  // Pink terang mata Love
