@@ -44,7 +44,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnModeSpeed: MaterialButton
     private lateinit var btnModeMochi: MaterialButton
     private lateinit var btnModeClock: MaterialButton
+    private lateinit var btnModeLyrics: MaterialButton
     private lateinit var tvMediaNowPlaying: TextView
+    private lateinit var tvLyricsPreview: TextView
 
     private lateinit var tvBrightnessValue: TextView
     private lateinit var seekBrightness: SeekBar
@@ -115,7 +117,9 @@ class MainActivity : AppCompatActivity() {
         btnModeSpeed = findViewById(R.id.btnModeSpeed)
         btnModeMochi = findViewById(R.id.btnModeMochi)
         btnModeClock = findViewById(R.id.btnModeClock)
+        btnModeLyrics = findViewById(R.id.btnModeLyrics)
         tvMediaNowPlaying = findViewById(R.id.tvMediaNowPlaying)
+        tvLyricsPreview = findViewById(R.id.tvLyricsPreview)
 
         tvBrightnessValue = findViewById(R.id.tvBrightnessValue)
         seekBrightness = findViewById(R.id.seekBrightness)
@@ -135,7 +139,7 @@ class MainActivity : AppCompatActivity() {
         // Muat preferensi tersimpan terakhir
         val prefs = getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
         val savedBrightness = prefs.getInt("brightness", 100).coerceIn(10, 100)
-        val savedMode = prefs.getInt("standby_mode", SmartNavState.MODE_SPEED).coerceIn(0, 2)
+        val savedMode = prefs.getInt("standby_mode", SmartNavState.MODE_SPEED).coerceIn(0, SmartNavState.MODE_LYRICS)
         val savedPopup = prefs.getBoolean("popup_enabled", true)
         val savedBuzzer = BuzzerSettings(
             master = prefs.getBoolean("bz_master", true),
@@ -158,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         btnModeSpeed.setOnClickListener { selectStandbyMode(SmartNavState.MODE_SPEED) }
         btnModeMochi.setOnClickListener { selectStandbyMode(SmartNavState.MODE_MOCHI) }
         btnModeClock.setOnClickListener { selectStandbyMode(SmartNavState.MODE_CLOCK) }
+        btnModeLyrics.setOnClickListener { selectStandbyMode(SmartNavState.MODE_LYRICS) }
 
         switchPopupAlert.setOnCheckedChangeListener { _, isChecked ->
             prefs.edit().putBoolean("popup_enabled", isChecked).apply()
@@ -525,11 +530,12 @@ class MainActivity : AppCompatActivity() {
             tvBrightnessValue.text = "$b%"
         }
 
-        // 6. Mode Standby & Now Playing
+        // 6. Mode Tampilan & Now Playing + Preview Lirik
         val mode = SmartNavState.standbyMode
         styleModeButton(btnModeSpeed, mode == SmartNavState.MODE_SPEED)
         styleModeButton(btnModeMochi, mode == SmartNavState.MODE_MOCHI)
         styleModeButton(btnModeClock, mode == SmartNavState.MODE_CLOCK)
+        styleModeButton(btnModeLyrics, mode == SmartNavState.MODE_LYRICS)
 
         val media = SmartNavState.mediaData
         tvMediaNowPlaying.text = if (media.playing && media.title.isNotEmpty()) {
@@ -537,6 +543,16 @@ class MainActivity : AppCompatActivity() {
             "Musik: ${media.title}$artistPart"
         } else {
             "Musik: Tidak ada lagu diputar"
+        }
+
+        val lyr = SmartNavState.lyricsData
+        tvLyricsPreview.text = when {
+            !media.playing || media.title.isEmpty() -> "Lirik: Putar lagu untuk sinkronisasi otomatis"
+            lyr.status == LyricsRepository.STATUS_LOADING -> "Lirik: Mencari lirik..."
+            lyr.status == LyricsRepository.STATUS_SYNCED -> "♪ ${lyr.currentLine.ifEmpty { "~ ~ ~" }}"
+            lyr.status == LyricsRepository.STATUS_PLAIN -> "♪ (Auto) ${lyr.currentLine}"
+            lyr.status == LyricsRepository.STATUS_NOT_FOUND -> "Lirik: ${lyr.currentLine.ifEmpty { "Tidak tersedia" }}"
+            else -> "Lirik: Siap"
         }
 
         // 7. Pengaturan Buzzer & Suara

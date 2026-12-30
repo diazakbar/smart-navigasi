@@ -57,11 +57,28 @@ object BleProtocol {
 
     /**
      * Format paket Mode Standby:
-     * M|mode (0 = Speed + Musik, 1 = Animasi Mochi, 2 = Jam Digital)
+     * M|mode (0 = Speed + Musik, 1 = Animasi Mochi, 2 = Jam Digital, 3 = Mode Lirik)
      */
     fun buildStandbyModePacket(mode: Int): ByteArray {
-        val clamped = mode.coerceIn(0, 2)
+        val clamped = mode.coerceIn(0, SmartNavState.MODE_LYRICS)
         return "M|$clamped".toByteArray(Charsets.UTF_8)
+    }
+
+    /**
+     * Format paket Lirik Lagu Real-Time:
+     * L|status(0..4)|progressPct(0..100)|currentLine|nextLine
+     */
+    fun buildLyricsPacket(
+        status: Int,
+        progressPct: Int,
+        currentLine: String,
+        nextLine: String
+    ): ByteArray {
+        val st = status.coerceIn(0, 4)
+        val pct = progressPct.coerceIn(0, 100)
+        val cur = sanitize(LyricsRepository.normalizeDisplayText(currentLine), 100)
+        val nxt = sanitize(LyricsRepository.normalizeDisplayText(nextLine), 76)
+        return "L|$st|$pct|$cur|$nxt".toByteArray(Charsets.UTF_8)
     }
 
     /**

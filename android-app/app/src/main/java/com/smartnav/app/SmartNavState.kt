@@ -31,7 +31,15 @@ data class TelemetryData(
 data class MediaData(
     val playing: Boolean = false,
     val title: String = "",
-    val artist: String = ""
+    val artist: String = "",
+    val durationMs: Long = 0L
+)
+
+data class LyricsData(
+    val status: Int = LyricsRepository.STATUS_NONE,
+    val progressPct: Int = 0,
+    val currentLine: String = "",
+    val nextLine: String = ""
 )
 
 data class AlertData(
@@ -54,6 +62,7 @@ object SmartNavState {
     const val MODE_SPEED = 0
     const val MODE_MOCHI = 1
     const val MODE_CLOCK = 2
+    const val MODE_LYRICS = 3
 
     @Volatile
     var connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED
@@ -93,6 +102,10 @@ object SmartNavState {
 
     @Volatile
     var mediaData: MediaData = MediaData()
+        private set
+
+    @Volatile
+    var lyricsData: LyricsData = LyricsData()
         private set
 
     @Volatile
@@ -147,7 +160,7 @@ object SmartNavState {
     }
 
     fun updateStandbyMode(mode: Int) {
-        standbyMode = mode.coerceIn(0, 2)
+        standbyMode = mode.coerceIn(0, MODE_LYRICS)
         notifyListeners()
     }
 
@@ -159,6 +172,12 @@ object SmartNavState {
     fun updateMedia(data: MediaData) {
         if (mediaData == data) return
         mediaData = data
+        notifyListeners()
+    }
+
+    fun updateLyrics(data: LyricsData) {
+        if (lyricsData == data) return
+        lyricsData = data
         notifyListeners()
     }
 

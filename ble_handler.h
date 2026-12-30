@@ -45,12 +45,17 @@ class SmartNavServerCallbacks : public BLEServerCallbacks {
     sharedMedia.playing = false;
     sharedMedia.title[0] = '\0';
     sharedMedia.artist[0] = '\0';
+    sharedLyrics.status = LYRIC_NONE;
+    sharedLyrics.progressPct = 0;
+    sharedLyrics.currentLine[0] = '\0';
+    sharedLyrics.nextLine[0] = '\0';
     sharedTel.speedKmh = 0;
     sharedTel.gpsFix = false;
     sharedTel.battery = -1;
     navDirty = true;
     telDirty = true;
     mediaDirty = true;
+    lyricsDirty = true;
     portEXIT_CRITICAL(&dataMux);
 
     Serial.println("[BLE] APK terputus. Memulai ulang advertising...");
@@ -123,13 +128,31 @@ class DataCharCallbacks : public BLECharacteristicCallbacks {
       portEXIT_CRITICAL(&dataMux);
 
     } else if (buf[0] == 'M' && buf[1] == '|') {
-      // M|mode (0=Speed, 1=Mochi, 2=Jam)
-      int m = constrain(atoi(&buf[2]), 0, 2);
+      // M|mode (0=Speed, 1=Mochi, 2=Jam, 3=Lirik)
+      int m = constrain(atoi(&buf[2]), 0, MODE_COUNT - 1);
       portENTER_CRITICAL(&dataMux);
       sharedStandbyMode = m;
       modeDirty = true;
       portEXIT_CRITICAL(&dataMux);
       Serial.printf("[MODE] Mode Standby -> %d\n", m);
+
+    } else if (buf[0] == 'L' && buf[1] == '|') {
+      // L|status|progressPct|currentLine|nextLine
+      char fStat[4], fPct[6], fCur[108], fNxt[84];
+      extractField(buf, 1, fStat, sizeof(fStat));
+      extractField(buf, 2, fPct, sizeof(fPct));
+      extractField(buf, 3, fCur, sizeof(fCur));
+      extractField(buf, 4, fNxt, sizeof(fNxt));
+
+      portENTER_CRITICAL(&dataMux);
+      sharedLyrics.status = (uint8_t)constrain(atoi(fStat), 0, 4);
+      sharedLyrics.progressPct = (uint8_t)constrain(atoi(fPct), 0, 100);
+      strncpy(sharedLyrics.currentLine, fCur, sizeof(sharedLyrics.currentLine) - 1);
+      sharedLyrics.currentLine[sizeof(sharedLyrics.currentLine) - 1] = '\0';
+      strncpy(sharedLyrics.nextLine, fNxt, sizeof(sharedLyrics.nextLine) - 1);
+      sharedLyrics.nextLine[sizeof(sharedLyrics.nextLine) - 1] = '\0';
+      lyricsDirty = true;
+      portEXIT_CRITICAL(&dataMux);
 
     } else if (buf[0] == 'P' && buf[1] == '|') {
       // P|playing|title|artist
@@ -267,7 +290,7 @@ static void initBleServer() {
 static void notifyBleStandbyMode(int mode) {
   if (!bleConnected || pDataCharGlobal == nullptr) return;
   char msg[8];
-  snprintf(msg, sizeof(msg), "M|%d", constrain(mode, 0, 2));
+  snprintf(msg, sizeof(msg), "M|%d", constrain(mode, 0, MODE_COUNT - 1));
   pDataCharGlobal->setValue((uint8_t*)msg, strlen(msg));
   pDataCharGlobal->notify();
 }

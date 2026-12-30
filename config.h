@@ -89,6 +89,14 @@
 #define MODE_SPEED        0
 #define MODE_MOCHI        1
 #define MODE_CLOCK        2
+#define MODE_LYRICS       3
+#define MODE_COUNT        4
+
+#define LYRIC_NONE        0
+#define LYRIC_SYNCED      1
+#define LYRIC_LOADING     2
+#define LYRIC_PLAIN       3
+#define LYRIC_NOT_FOUND   4
 
 #define POPUP_DURATION_MS 5000UL
 

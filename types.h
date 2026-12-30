@@ -33,6 +33,13 @@ struct MediaState {
   char artist[36];
 };
 
+struct LyricsState {
+  uint8_t status;         // 0=None, 1=Synced, 2=Loading, 3=Plain, 4=NotFound
+  uint8_t progressPct;    // 0..100% posisi lagu
+  char currentLine[108];  // Baris lirik aktif
+  char nextLine[84];      // Preview baris lirik berikutnya
+};
+
 struct AlertState {
   char kind;       // 'C' = Telepon, 'W' = WhatsApp
   char sender[36];
@@ -72,6 +79,7 @@ portMUX_TYPE dataMux = portMUX_INITIALIZER_UNLOCKED;
 TelemetryState sharedTel = {"--:--", "SmartNav", -1, 0, false};
 NavState sharedNav = {false, false, "", "", "", ""};
 MediaState sharedMedia = {false, "", ""};
+LyricsState sharedLyrics = {LYRIC_NONE, 0, "", ""};
 AlertState sharedAlert = {'W', "", ""};
 BuzzerConfig sharedBuzzer = {true, true, true, true, true, 100};
 
@@ -87,6 +95,7 @@ volatile bool connDirty = true;
 volatile bool brightnessDirty = false;
 volatile bool modeDirty = false;
 volatile bool mediaDirty = false;
+volatile bool lyricsDirty = false;
 volatile bool alertDirty = false;
 volatile bool buzzerCfgDirty = false;
 volatile bool buzzerTestDirty = false;
@@ -109,11 +118,13 @@ int currentBrightness = 100;
 bool uiConnected = false;
 bool uiNavMode = false;
 int uiStandbyMode = MODE_SPEED;
+int uiLastNonLyricsMode = MODE_SPEED;
 bool uiForceFull = true;
 
 TelemetryState uiTel = {"", "", -99, -1, false};
 NavState uiNav = {false, false, "", "", "", ""};
 MediaState uiMedia = {false, "", ""};
+LyricsState uiLyrics = {LYRIC_NONE, 0, "", ""};
 BuzzerConfig uiBuzzer = {true, true, true, true, true, 100};
 uint8_t uiIconBuf[ICON_BYTES];
 

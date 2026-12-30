@@ -20,6 +20,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +28,9 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.MediaMetadata
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -34,6 +38,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
@@ -59,6 +64,7 @@ class SmartNavService : Service(), LocationListener {
         private const val SCAN_TIMEOUT_MS = 12_000L
         private const val RECONNECT_DELAY_MS = 3_500L
         private const val TELEMETRY_INTERVAL_MS = 1_000L
+        private const val LYRICS_TICK_MS = 350L
         private const val WRITE_TIMEOUT_MS = 800L
         private const val GPS_IDLE_PAUSE_MS = 60_000L
     }
@@ -86,6 +92,13 @@ class SmartNavService : Service(), LocationListener {
     private var lastSentIconCrc = 0L
     private var lastNavSentActive = false
 
+    // State sinkronisasi lirik lagu real-time
+    private var activeLyricsKey = ""
+    private var activeLyricsTrack: LyricsTrack? = null
+    private var lastSentLyrics = LyricsData()
+    private var lastLivePosMs = 0L
+    private var lastLiveDurationMs = 0L
+
     // Antrean tulis BLE agar paket tidak pernah bertabrakan
     private val writeQueue = ArrayDeque<Pair<BluetoothGattCharacteristic, ByteArray>>()
     private var isWriting = false
@@ -99,6 +112,13 @@ class SmartNavService : Service(), LocationListener {
         override fun run() {
             sendTelemetryNow()
             handler.postDelayed(this, TELEMETRY_INTERVAL_MS)
+        }
+    }
+
+    private val lyricsTickRunnable = object : Runnable {
+        override fun run() {
+            pollMediaAndSyncLyrics()
+            handler.postDelayed(this, LYRICS_TICK_MS)
         }
     }
 
@@ -176,6 +196,9 @@ class SmartNavService : Service(), LocationListener {
                 if (isReadyToSend) {
                     userChangedModeWhileDisconnected = false
                     sendStandbyModeNow()
+                    if (SmartNavState.standbyMode == SmartNavState.MODE_LYRICS) {
+                        sendLyricsNow(force = true)
+                    }
                 } else {
                     userChangedModeWhileDisconnected = true
                 }
@@ -186,6 +209,7 @@ class SmartNavService : Service(), LocationListener {
                 if (isReadyToSend) {
                     sendMediaNow()
                 }
+                pollMediaAndSyncLyrics()
                 return START_STICKY
             }
 
@@ -219,6 +243,8 @@ class SmartNavService : Service(), LocationListener {
                 scheduleGpsIdlePause()
                 handler.removeCallbacks(telemetryRunnable)
                 handler.post(telemetryRunnable)
+                handler.removeCallbacks(lyricsTickRunnable)
+                handler.post(lyricsTickRunnable)
 
                 if (SmartNavState.connectionStatus == ConnectionStatus.DISCONNECTED) {
                     startBleScan()
@@ -584,6 +610,7 @@ class SmartNavService : Service(), LocationListener {
                     sendStandbyModeNow()
                 }
                 sendMediaNow()
+                sendLyricsNow(force = true)
                 pushNavigationNow(forceIcon = true)
             }
         }
@@ -664,7 +691,7 @@ class SmartNavService : Service(), LocationListener {
     private fun handleIncomingDataPacket(bytes: ByteArray) {
         val text = String(bytes, Charsets.UTF_8).trim()
         if (text.startsWith("M|")) {
-            val mode = text.substring(2).toIntOrNull()?.coerceIn(0, 2) ?: return
+            val mode = text.substring(2).toIntOrNull()?.coerceIn(0, SmartNavState.MODE_LYRICS) ?: return
             handler.post {
                 getSharedPreferences("smartnav_prefs", Context.MODE_PRIVATE)
                     .edit()
@@ -672,6 +699,9 @@ class SmartNavService : Service(), LocationListener {
                     .apply()
                 userChangedModeWhileDisconnected = false
                 SmartNavState.updateStandbyMode(mode)
+                if (mode == SmartNavState.MODE_LYRICS) {
+                    sendLyricsNow(force = true)
+                }
             }
         }
     }
@@ -697,6 +727,151 @@ class SmartNavService : Service(), LocationListener {
         val media = SmartNavState.mediaData
         val packet = BleProtocol.buildMediaPacket(media.playing, media.title, media.artist)
         enqueueWrite(dc, packet)
+    }
+
+    private fun sendLyricsNow(force: Boolean = false) {
+        if (!isReadyToSend) return
+        val dc = dataChar ?: return
+        val lyr = SmartNavState.lyricsData
+        val contentChanged = (lyr.status != lastSentLyrics.status) ||
+            (lyr.currentLine != lastSentLyrics.currentLine) ||
+            (lyr.nextLine != lastSentLyrics.nextLine)
+        val progChangedEnough = (SmartNavState.standbyMode == SmartNavState.MODE_LYRICS) &&
+            (kotlin.math.abs(lyr.progressPct - lastSentLyrics.progressPct) >= 2)
+
+        if (!force && !contentChanged && !progChangedEnough) return
+
+        lastSentLyrics = lyr
+        val packet = BleProtocol.buildLyricsPacket(
+            status = lyr.status,
+            progressPct = lyr.progressPct,
+            currentLine = lyr.currentLine,
+            nextLine = lyr.nextLine
+        )
+        enqueueWrite(dc, packet)
+    }
+
+    // ===================== SINKRONISASI LIRIK REAL-TIME (LRCLIB + MEDIASESSION) =====================
+    private fun pollMediaAndSyncLyrics() {
+        var sessionReadable = false
+        var foundPlaying = false
+        var title = ""
+        var artist = ""
+        var durationMs = 0L
+        var positionMs = 0L
+
+        try {
+            val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+            val controllers = msm?.getActiveSessions(ComponentName(this, MapsNotificationListener::class.java))
+            if (controllers != null) {
+                sessionReadable = true
+                for (controller in controllers) {
+                    val pb = controller.playbackState ?: continue
+                    val state = pb.state
+                    if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+                        val meta = controller.metadata
+                        val t = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
+                        val a = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
+                        val d = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+                        if (t.isNotEmpty()) {
+                            foundPlaying = true
+                            title = t
+                            artist = a
+                            durationMs = if (d > 0L) d else 0L
+
+                            val basePos = pb.position.coerceAtLeast(0L)
+                            val speed = if (pb.playbackSpeed > 0f) pb.playbackSpeed else 1f
+                            val updatedAt = pb.lastPositionUpdateTime
+                            val elapsed = if (state == PlaybackState.STATE_PLAYING && updatedAt > 0L) {
+                                ((SystemClock.elapsedRealtime() - updatedAt) * speed).toLong()
+                            } else 0L
+                            positionMs = (basePos + elapsed).coerceAtLeast(0L)
+                            break
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            sessionReadable = false
+        }
+
+        if (sessionReadable) {
+            val newMedia = if (foundPlaying) {
+                MediaData(playing = true, title = title, artist = artist, durationMs = durationMs)
+            } else {
+                MediaData(playing = false, title = "", artist = "", durationMs = 0L)
+            }
+            if (SmartNavState.mediaData != newMedia) {
+                SmartNavState.updateMedia(newMedia)
+                sendMediaNow()
+            }
+        } else {
+            val fallback = SmartNavState.mediaData
+            foundPlaying = fallback.playing && fallback.title.isNotEmpty()
+            title = fallback.title
+            artist = fallback.artist
+            durationMs = fallback.durationMs
+            positionMs = lastLivePosMs
+        }
+
+        if (!foundPlaying || title.isEmpty()) {
+            activeLyricsKey = ""
+            activeLyricsTrack = null
+            lastLivePosMs = 0L
+            lastLiveDurationMs = 0L
+            val cleared = LyricsData(LyricsRepository.STATUS_NONE, 0, "", "")
+            if (SmartNavState.lyricsData != cleared) {
+                SmartNavState.updateLyrics(cleared)
+                sendLyricsNow(force = true)
+            }
+            return
+        }
+
+        lastLivePosMs = positionMs
+        lastLiveDurationMs = durationMs
+        val progressPct = if (durationMs > 0L) {
+            ((positionMs * 100L) / durationMs).toInt().coerceIn(0, 100)
+        } else 0
+
+        val songKey = LyricsRepository.buildKey(title, artist)
+        if (songKey != activeLyricsKey) {
+            activeLyricsKey = songKey
+            val cached = LyricsRepository.getCached(title, artist)
+            if (cached != null) {
+                activeLyricsTrack = cached
+            } else {
+                activeLyricsTrack = null
+                val loading = LyricsData(LyricsRepository.STATUS_LOADING, progressPct, "", "")
+                SmartNavState.updateLyrics(loading)
+                sendLyricsNow(force = true)
+
+                LyricsRepository.fetchAsync(title, artist, durationMs) { fetched ->
+                    handler.post {
+                        if (activeLyricsKey == fetched.key) {
+                            activeLyricsTrack = fetched
+                            val pct = if (lastLiveDurationMs > 0L) {
+                                ((lastLivePosMs * 100L) / lastLiveDurationMs).toInt().coerceIn(0, 100)
+                            } else 0
+                            val (cur, nxt) = LyricsRepository.resolveLinesAt(fetched, lastLivePosMs, lastLiveDurationMs)
+                            SmartNavState.updateLyrics(LyricsData(fetched.status, pct, cur, nxt))
+                            sendLyricsNow(force = true)
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        val track = activeLyricsTrack ?: return
+        val (curLine, nextLine) = LyricsRepository.resolveLinesAt(track, positionMs, durationMs)
+        val updated = LyricsData(
+            status = track.status,
+            progressPct = progressPct,
+            currentLine = curLine,
+            nextLine = nextLine
+        )
+        SmartNavState.updateLyrics(updated)
+        sendLyricsNow(force = false)
     }
 
     private fun sendLatestAlertNow() {

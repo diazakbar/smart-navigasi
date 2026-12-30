@@ -181,6 +181,7 @@ class MapsNotificationListener : NotificationListenerService() {
         var foundPlaying = false
         var title = ""
         var artist = ""
+        var durationMs = 0L
 
         try {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
@@ -192,10 +193,12 @@ class MapsNotificationListener : NotificationListenerService() {
                         val meta = controller.metadata
                         val t = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
                         val a = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
+                        val d = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
                         if (t.isNotEmpty()) {
                             foundPlaying = true
                             title = t
                             artist = a
+                            durationMs = if (d > 0L) d else 0L
                             break
                         }
                     }
@@ -216,9 +219,9 @@ class MapsNotificationListener : NotificationListenerService() {
         }
 
         val newMedia = if (foundPlaying) {
-            MediaData(playing = true, title = title, artist = artist)
+            MediaData(playing = true, title = title, artist = artist, durationMs = durationMs)
         } else {
-            MediaData(playing = false, title = "", artist = "")
+            MediaData(playing = false, title = "", artist = "", durationMs = 0L)
         }
 
         if (SmartNavState.mediaData != newMedia) {

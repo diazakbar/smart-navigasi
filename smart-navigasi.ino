@@ -26,6 +26,7 @@
 #include "buzzer_handler.h"
 #include "ui_screens.h"
 #include "ui_mochi.h"
+#include "ui_lyrics.h"
 
 void setup() {
   Serial.begin(115200);
@@ -38,8 +39,9 @@ void setup() {
   pinMode(TFT_BL, OUTPUT);
   prefs.begin("smartnav", false);
   sharedBrightness = constrain(prefs.getInt("bl", 100), 10, 100);
-  sharedStandbyMode = constrain(prefs.getInt("mode", MODE_SPEED), 0, 2);
+  sharedStandbyMode = constrain(prefs.getInt("mode", MODE_SPEED), 0, MODE_COUNT - 1);
   uiStandbyMode = sharedStandbyMode;
+  uiLastNonLyricsMode = (uiStandbyMode == MODE_LYRICS) ? MODE_SPEED : uiStandbyMode;
   uiBuzzer = unpackBuzzerConfig(prefs.getUChar("bz_cfg", 0x1F), prefs.getInt("bz_vol", 100));
   sharedBuzzer = uiBuzzer;
   applyBacklight(sharedBrightness);
@@ -83,12 +85,13 @@ void loop() {
   // Ambil snapshot data BLE secara thread-safe
   bool localConnected;
   bool localConnDirty, localTelDirty, localNavDirty, localIconDirty;
-  bool localBlDirty, localModeDirty, localMediaDirty, localAlertDirty;
+  bool localBlDirty, localModeDirty, localMediaDirty, localLyricsDirty, localAlertDirty;
   bool localBzCfgDirty, localBzTestDirty;
   int localBrightness, localMode;
   TelemetryState localTel;
   NavState localNav;
   MediaState localMedia;
+  LyricsState localLyrics;
   AlertState localAlert;
   BuzzerConfig localBzCfg;
 
@@ -101,6 +104,7 @@ void loop() {
   localBlDirty = brightnessDirty;
   localModeDirty = modeDirty;
   localMediaDirty = mediaDirty;
+  localLyricsDirty = lyricsDirty;
   localAlertDirty = alertDirty;
   localBzCfgDirty = buzzerCfgDirty;
   localBzTestDirty = buzzerTestDirty;
@@ -112,6 +116,7 @@ void loop() {
   brightnessDirty = false;
   modeDirty = false;
   mediaDirty = false;
+  lyricsDirty = false;
   alertDirty = false;
   buzzerCfgDirty = false;
   buzzerTestDirty = false;
@@ -121,6 +126,7 @@ void loop() {
   localTel = sharedTel;
   localNav = sharedNav;
   localMedia = sharedMedia;
+  localLyrics = sharedLyrics;
   localAlert = sharedAlert;
   localBzCfg = sharedBuzzer;
   if (localIconDirty) {
@@ -161,13 +167,19 @@ void loop() {
 
   // 2. Simpan perubahan mode standby ke NVS (dari APK)
   if (localModeDirty && localMode != uiStandbyMode) {
+    if (uiStandbyMode != MODE_LYRICS) {
+      uiLastNonLyricsMode = uiStandbyMode;
+    }
     uiStandbyMode = localMode;
+    if (uiStandbyMode != MODE_LYRICS) {
+      uiLastNonLyricsMode = uiStandbyMode;
+    }
     prefs.putInt("mode", uiStandbyMode);
     lastDrawnMochiMood = MOCHI_NONE;
     uiForceFull = true;
   }
 
-  // 2b. Sensor Touch TTP223: Double-tap ganti mode standby, atau tutup cepat popup notifikasi
+  // 2b. Sensor Touch TTP223: Double-tap ganti mode standby, toggle Lirik saat navigasi, atau tutup popup
   bool touchDoubleTapped = pollTouchDoubleTap();
   if (touchDoubleTapped) {
     if (popupActive) {
@@ -175,8 +187,22 @@ void loop() {
       lastDrawnMochiMood = MOCHI_NONE;
       uiForceFull = true;
       playBuzzer(BZ_TOUCH);
-    } else if (!uiNavMode) {
-      int nextMode = (uiStandbyMode + 1) % 3;
+    } else {
+      int nextMode;
+      if (localConnected && localNav.active) {
+        // Saat Google Maps aktif: double-tap beralih cepat Navigasi Penuh <-> Mode Lirik (+ Mini Nav)
+        if (uiStandbyMode == MODE_LYRICS) {
+          nextMode = (uiLastNonLyricsMode == MODE_LYRICS) ? MODE_SPEED : uiLastNonLyricsMode;
+        } else {
+          uiLastNonLyricsMode = uiStandbyMode;
+          nextMode = MODE_LYRICS;
+        }
+      } else {
+        nextMode = (uiStandbyMode + 1) % MODE_COUNT;
+        if (nextMode != MODE_LYRICS) {
+          uiLastNonLyricsMode = nextMode;
+        }
+      }
       uiStandbyMode = nextMode;
       portENTER_CRITICAL(&dataMux);
       sharedStandbyMode = nextMode;
@@ -186,7 +212,7 @@ void loop() {
       uiForceFull = true;
       notifyBleStandbyMode(uiStandbyMode);
       playBuzzer(BZ_TOUCH);
-      Serial.printf("[TOUCH] Double-tap! Mode Standby -> %d\n", uiStandbyMode);
+      Serial.printf("[TOUCH] Double-tap! Mode -> %d (Nav:%d)\n", uiStandbyMode, localNav.active ? 1 : 0);
     }
   }
 
@@ -221,7 +247,8 @@ void loop() {
     }
   }
 
-  bool navModeNow = localConnected && localNav.active;
+  // Mode Lirik tetap bisa dipakai saat Google Maps aktif (dilengkapi Mini Bar Navigasi di atas!)
+  bool navModeNow = localConnected && localNav.active && (uiStandbyMode != MODE_LYRICS);
   static unsigned long pendingModeSyncMs = 0;
   if (localConnected && !uiConnected) {
     pendingModeSyncMs = millis() + 1500UL;  // Sinkron mode ESP32 -> APK setelah CCCD aktif
@@ -244,7 +271,8 @@ void loop() {
   if (localTelDirty || !localConnected) {
     handleBatteryBuzzer(localConnected, localTel.battery);
   }
-  if (navModeNow != uiNavMode || localConnected != uiConnected) {
+  if (navModeNow != uiNavMode || localConnected != uiConnected ||
+      (uiStandbyMode == MODE_LYRICS && localNav.active != uiNav.active)) {
     uiNavMode = navModeNow;
     uiConnected = localConnected;
     lastDrawnMochiMood = MOCHI_NONE;
@@ -261,7 +289,8 @@ void loop() {
   }
 
   bool hasAnyUpdate = uiForceFull || localConnDirty || localTelDirty ||
-                      localNavDirty || localIconDirty || localMediaDirty || leanFooterDirty;
+                      localNavDirty || localIconDirty || localMediaDirty ||
+                      localLyricsDirty || leanFooterDirty;
   if (!hasAnyUpdate) {
     // Mode Mochi butuh loop cepat agar animasi ~35 FPS; mode lain 15 ms agar touch responsif
     delay((!uiNavMode && uiStandbyMode == MODE_MOCHI) ? 4 : 15);
@@ -312,6 +341,33 @@ void loop() {
         drawMochiFooter(localConnected, localTel, localMedia);
       }
     }
+  } else if (uiStandbyMode == MODE_LYRICS) {
+    bool navActiveInLyrics = localConnected && localNav.active;
+    bool lyricBodyChanged = (localLyrics.status != uiLyrics.status) ||
+                            strcmp(localLyrics.currentLine, uiLyrics.currentLine) != 0 ||
+                            strcmp(localLyrics.nextLine, uiLyrics.nextLine) != 0;
+    bool lyricProgChanged = (localLyrics.progressPct != uiLyrics.progressPct);
+    bool topBarChanged = mediaChanged ||
+                         (localTel.speedKmh != uiTel.speedKmh) ||
+                         (navActiveInLyrics && (localIconDirty ||
+                                                localNav.hasIcon != uiNav.hasIcon ||
+                                                strcmp(localNav.turnDistance, uiNav.turnDistance) != 0 ||
+                                                strcmp(localNav.street, uiNav.street) != 0 ||
+                                                strcmp(localNav.tripInfo, uiNav.tripInfo) != 0));
+    if (uiForceFull) {
+      tft.fillRect(0, 18, 160, 110, COLOR_BG);
+      drawLyricsScreenFull(localConnected, localTel, localNav, localMedia, localLyrics);
+    } else {
+      if (topBarChanged) {
+        drawLyricsTopBar(localConnected, localTel, localNav, localMedia);
+      }
+      if (mediaChanged || lyricBodyChanged) {
+        drawLyricsBody(navActiveInLyrics, localConnected, localMedia, localLyrics);
+      }
+      if (mediaChanged || lyricProgChanged) {
+        drawLyricsProgressBar(navActiveInLyrics, localConnected, localMedia, localLyrics);
+      }
+    }
   } else if (uiStandbyMode == MODE_CLOCK) {
     bool showingMusicCard = localConnected && localMedia.playing && strlen(localMedia.title) > 0;
     if (uiForceFull) {
@@ -345,5 +401,6 @@ void loop() {
   uiTel = localTel;
   uiNav = localNav;
   uiMedia = localMedia;
+  uiLyrics = localLyrics;
   uiForceFull = false;
 }
